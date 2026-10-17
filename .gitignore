@@ -4,3 +4,8 @@ __pycache__/
 .pytest_cache/
 *.sqlite
 *.db
+# Google service-account keys (point GOOGLE_SERVICE_ACCOUNT_KEY_FILE here).
+# Downloaded keys are named <project>-<hash>.json, so ignore JSON at the root.
+secrets/
+*service-account*.json
+/*.json

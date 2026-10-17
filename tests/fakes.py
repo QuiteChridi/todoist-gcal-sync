@@ -9,7 +9,7 @@ own writes back on the next listing.
 from dataclasses import replace
 from datetime import datetime
 
-from todoist_gcal_sync.domain import Event, EventChanges, Task, TaskChanges
+from todoist_gcal_sync.domain import Event, EventChanges, SyncTokenExpired, Task, TaskChanges
 
 
 class FakeTodoist:
@@ -68,16 +68,27 @@ class FakeCalendar:
         self.writes: list[object] = []
         self.failing_inserts: set[str] = set()
         """Todoist ids whose event insert fails, as if the API errored."""
+        self._token_epoch = 0
+        """Tokens from an earlier epoch are rejected, like Google's 410 Gone."""
 
     def events(self) -> list[Event]:
         return list(self._events.values())
 
+    def expire_sync_tokens(self) -> None:
+        """Make every token issued so far invalid, as Google does at times."""
+        self._token_epoch += 1
+
     # -- CalendarPort --
 
-    def list_changes(self, sync_token: str | None) -> EventChanges:
-        since = -1 if sync_token is None else int(sync_token)
+    def list_changes(self, sync_token: str | None) -> EventChanges | SyncTokenExpired:
+        since = -1
+        if sync_token is not None:
+            epoch, version = sync_token.split(":")
+            if int(epoch) != self._token_epoch:
+                return SyncTokenExpired()
+            since = int(version)
         changed = [e for e in self._events.values() if self._changed_at[e.id or ""] > since]
-        return EventChanges(events=changed, sync_token=str(self._version))
+        return EventChanges(events=changed, sync_token=f"{self._token_epoch}:{self._version}")
 
     def insert_event(self, event: Event) -> Event:
         if event.todoist_id in self.failing_inserts:

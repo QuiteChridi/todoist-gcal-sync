@@ -1,0 +1,133 @@
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from fake_transport import FakeTransport, fixture
+from todoist_gcal_sync.domain import Task
+from todoist_gcal_sync.http import ApiError
+from todoist_gcal_sync.todoist_api import TodoistAdapter
+
+
+def test_incremental_sync_sends_the_token_and_returns_the_next_one() -> None:
+    transport = FakeTransport()
+    transport.respond(fixture("todoist/sync_02_after_complete.json"))
+    adapter = TodoistAdapter(transport, timezone="Europe/Vienna")
+
+    changes = adapter.fetch_changes("sync-token-1")
+
+    [request] = transport.requests
+    assert request.method == "POST"
+    assert request.url == "https://api.todoist.com/api/v1/sync"
+    assert request.data is not None
+    assert request.data["sync_token"] == "sync-token-1"
+    assert json.loads(request.data["resource_types"]) == ["items"]
+    assert changes.sync_token == "sync-token-2"
+    assert [t.id for t in changes.tasks] == ["task-complete"]
+
+
+def item(**fields: Any) -> dict[str, Any]:
+    """A hand-written `/sync` item; only the fields the adapter reads."""
+    base: dict[str, Any] = {
+        "id": "t1",
+        "content": "Write report",
+        "due": None,
+        "duration": None,
+        "is_deleted": False,
+        "updated_at": "2026-10-17T08:00:00.000000Z",
+    }
+    return base | fields
+
+
+def fetch_one(raw: dict[str, Any], timezone: str = "Europe/Vienna") -> Task:
+    transport = FakeTransport()
+    transport.respond({"full_sync": False, "items": [raw], "sync_token": "next"})
+    [task] = TodoistAdapter(transport, timezone=timezone).fetch_changes("prev").tasks
+    return task
+
+
+def answering(fixture_name: str) -> FakeTransport:
+    transport = FakeTransport()
+    transport.respond(fixture(fixture_name))
+    return transport
+
+
+def test_floating_due_time_is_read_in_the_account_time_zone() -> None:
+    task = fetch_one(item(due={"date": "2026-10-18T09:00:00", "timezone": None, "is_recurring": False}))
+
+    assert task.due_datetime == datetime(2026, 10, 18, 9, 0, tzinfo=ZoneInfo("Europe/Vienna"))
+    assert task.due_datetime is not None
+    assert task.due_datetime.utcoffset() == timedelta(hours=2)
+
+
+def test_due_time_with_fixed_time_zone_is_read_as_utc() -> None:
+    task = fetch_one(
+        item(due={"date": "2026-10-18T07:00:00Z", "timezone": "America/New_York", "is_recurring": False})
+    )
+
+    assert task.due_datetime == datetime(2026, 10, 18, 7, 0, tzinfo=UTC)
+
+
+def test_date_only_task_has_no_due_time() -> None:
+    [task, *_] = TodoistAdapter(answering("todoist/sync_01_after_add.json"), timezone="UTC").fetch_changes(None).tasks
+
+    assert task.id == "task-complete"
+    assert task.content == "probe: complete me"
+    assert task.due_datetime is None
+
+
+def test_duration_and_updated_at_are_translated() -> None:
+    task = fetch_one(
+        item(
+            due={"date": "2026-10-18T09:00:00", "timezone": None, "is_recurring": False},
+            duration={"amount": 45, "unit": "minute"},
+            updated_at="2026-10-17T10:17:13.272964Z",
+        )
+    )
+
+    assert task.duration_minutes == 45
+    assert task.updated_at == datetime(2026, 10, 17, 10, 17, 13, 272964, tzinfo=UTC)
+
+
+def test_duration_in_days_is_converted_to_minutes() -> None:
+    task = fetch_one(item(duration={"amount": 2, "unit": "day"}))
+
+    assert task.duration_minutes == 2 * 24 * 60
+
+
+def test_deleted_task_tombstone_comes_back_without_a_due_date() -> None:
+    [task] = TodoistAdapter(answering("todoist/sync_03_after_delete.json"), timezone="UTC").fetch_changes("t").tasks
+
+    assert task.id == "task-delete"
+    assert task.due_datetime is None
+    assert task.updated_at is None
+
+
+def test_account_time_zone_is_looked_up_once_when_not_given() -> None:
+    transport = FakeTransport()
+    transport.respond({"user": {"tz_info": {"timezone": "Asia/Tokyo", "gmt_string": "+09:00"}}, "sync_token": "u"})
+    timed = item(due={"date": "2026-10-18T09:00:00", "timezone": None, "is_recurring": False})
+    transport.respond({"items": [timed], "sync_token": "s1"})
+    transport.respond({"items": [timed], "sync_token": "s2"})
+    adapter = TodoistAdapter(transport)
+
+    [first] = adapter.fetch_changes(None).tasks
+    [second] = adapter.fetch_changes("s1").tasks
+
+    assert first.due_datetime == datetime(2026, 10, 18, 9, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
+    assert second.due_datetime == first.due_datetime
+    user_request = transport.requests[0]
+    assert user_request.data is not None
+    assert json.loads(user_request.data["resource_types"]) == ["user"]
+    assert user_request.data["sync_token"] == "*"
+    assert len(transport.requests) == 3
+
+
+def test_error_response_raises_api_error() -> None:
+    transport = FakeTransport()
+    transport.respond({"error": "Unauthorized"}, status=401)
+
+    with pytest.raises(ApiError, match="401"):
+        TodoistAdapter(transport, timezone="UTC").fetch_changes(None)

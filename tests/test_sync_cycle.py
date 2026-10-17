@@ -109,3 +109,17 @@ def test_cycle_that_fails_partway_is_retried_without_duplicate_events(world: Wor
     world.cycle()
 
     assert sorted(e.todoist_id or "" for e in world.calendar.events()) == ["t1", "t2"]
+
+
+def test_expired_calendar_sync_token_falls_back_to_a_full_listing(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.cycle()
+    world.calendar.expire_sync_tokens()
+    world.todoist.add_task("t2", "Call Anna", due_datetime=datetime(2026, 10, 18, 11, 0, tzinfo=UTC))
+
+    world.cycle()
+    world.calendar.writes.clear()
+    world.cycle()
+
+    assert sorted(e.todoist_id or "" for e in world.calendar.events()) == ["t1", "t2"]
+    assert world.calendar.writes == []

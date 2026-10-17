@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from todoist_gcal_sync.config import Config
-from todoist_gcal_sync.domain import Event, Task
+from todoist_gcal_sync.domain import Event, SyncTokenExpired, Task
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.state import StateStore
 
@@ -25,6 +25,11 @@ def run_cycle(
     # Calendar changes are only fetched to keep the token current; the
     # Calendar → Todoist rules don't exist yet.
     event_changes = calendar.list_changes(store.sync_token("calendar"))
+    if isinstance(event_changes, SyncTokenExpired):
+        # Reconciling a full listing against the mapping arrives with the
+        # recovery rules; for now the listing only renews the token.
+        event_changes = calendar.list_changes(None)
+        assert not isinstance(event_changes, SyncTokenExpired)
 
     for task in task_changes.tasks:
         if task.due_datetime is None:

@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "Two-way sync between Todoist and a Google Calendar"
 requires-python = ">=3.14"
 dependencies = [
+    "google-auth>=2.62.0",
     "pyyaml>=6.0.3",
+    "requests>=2.34.2",
+    "tzdata>=2026.5",
 ]
 
 [build-system]
@@ -16,6 +19,7 @@ dev = [
     "pyright>=1.1.414",
     "pytest>=9.1.1",
     "types-pyyaml>=6.0.12.20260906",
+    "types-requests>=2.33.0.20261006",
 ]
 
 [tool.pytest.ini_options]

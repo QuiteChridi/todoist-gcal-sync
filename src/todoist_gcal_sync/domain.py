@@ -42,3 +42,8 @@ class TaskChanges:
 class EventChanges:
     events: list[Event]
     sync_token: str
+
+
+@dataclass(frozen=True)
+class SyncTokenExpired:
+    """The calendar no longer accepts the sync token; a full listing is needed."""
