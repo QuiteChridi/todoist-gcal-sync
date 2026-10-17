@@ -25,7 +25,3 @@ testpaths = ["tests"]
 [tool.pyright]
 include = ["src", "tests"]
 strict = ["src"]
-
-[tool.uv]
-# The devcontainer's system Python ships without parts of the stdlib.
-python-preference = "only-managed"

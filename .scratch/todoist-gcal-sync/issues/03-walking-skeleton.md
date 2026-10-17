@@ -18,4 +18,4 @@
 **2026-10-17 (agent):** Implemented: `run_cycle` in `src/todoist_gcal_sync/engine.py`, fakes in `tests/fakes.py`, tests in `tests/test_sync_cycle.py`. Notes for later tickets:
 - The engine fetches calendar changes but doesn't act on them yet. Echo suppression against event snapshots belongs to ticket 11.
 - Tasks that already have a mapping are skipped, so a retried cycle doesn't create duplicates. Ticket 06 replaces the skip with updates.
-- `pyproject.toml` pins uv-managed Python because the devcontainer's system Python is missing stdlib modules (e.g. `shlex`).
+- The devcontainer's system Python is `python3.14-minimal` (no `shlex`, `sqlite3`, `venv`). `UV_MANAGED_PYTHON=1` in `devcontainer.json` makes uv use its own full build.
