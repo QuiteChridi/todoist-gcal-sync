@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] pytest suite runs with `uv run pytest`, and all tests go through the cycle entry point
 - [x] Fakes issue sync tokens and return only what changed since the token
