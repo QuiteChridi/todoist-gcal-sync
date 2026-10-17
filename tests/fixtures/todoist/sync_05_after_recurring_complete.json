@@ -1,0 +1,44 @@
+{
+  "full_sync": false,
+  "items": [
+    {
+      "added_at": "2026-10-17T10:17:13.697585Z",
+      "added_by_uid": "user-1",
+      "assigned_by_uid": null,
+      "checked": false,
+      "child_order": 4,
+      "completed_at": null,
+      "completed_by_uid": null,
+      "completed_count": 1,
+      "content": "probe: recurring",
+      "day_order": -1,
+      "deadline": null,
+      "description": "",
+      "due": {
+        "date": "2026-10-18",
+        "is_recurring": true,
+        "lang": "en",
+        "string": "every day",
+        "timezone": null
+      },
+      "duration": null,
+      "id": "task-recurring",
+      "is_collapsed": false,
+      "is_deleted": false,
+      "labels": [],
+      "note_count": 0,
+      "order_key": "a5SY7",
+      "parent_id": null,
+      "postponed_count": 0,
+      "priority": 1,
+      "project_id": "project-probe",
+      "responsible_uid": null,
+      "section_id": null,
+      "updated_at": "2026-10-17T10:17:16.176027Z",
+      "user_id": "user-1"
+    }
+  ],
+  "sync_status": {},
+  "sync_token": "sync-token-5",
+  "temp_id_mapping": {}
+}

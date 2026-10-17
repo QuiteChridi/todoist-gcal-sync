@@ -1,0 +1,38 @@
+{
+  "full_sync": false,
+  "items": [
+    {
+      "added_at": "2026-10-17T10:17:13.563997Z",
+      "added_by_uid": "user-1",
+      "assigned_by_uid": null,
+      "checked": false,
+      "child_order": 3,
+      "completed_at": null,
+      "completed_by_uid": null,
+      "completed_count": 0,
+      "content": "probe: remove my date",
+      "day_order": -1,
+      "deadline": null,
+      "description": "",
+      "due": null,
+      "duration": null,
+      "id": "task-undate",
+      "is_collapsed": false,
+      "is_deleted": false,
+      "labels": [],
+      "note_count": 0,
+      "order_key": "a4e9D",
+      "parent_id": null,
+      "postponed_count": 1,
+      "priority": 1,
+      "project_id": "project-probe",
+      "responsible_uid": null,
+      "section_id": null,
+      "updated_at": "2026-10-17T10:17:15.642173Z",
+      "user_id": "user-1"
+    }
+  ],
+  "sync_status": {},
+  "sync_token": "sync-token-4",
+  "temp_id_mapping": {}
+}

@@ -1,0 +1,154 @@
+{
+  "next_cursor": "cursor-1",
+  "results": [
+    {
+      "event_date": "2026-10-17T10:17:16.171519Z",
+      "event_type": "completed",
+      "extra_data": {
+        "added_by_uid": "user-1",
+        "child_order": 4,
+        "client": "Python-urllib/3.14",
+        "completed_date_source": "due_date",
+        "completed_due_date": "2026-10-17T22:59:59.000000Z",
+        "completed_due_date_local": "2026-10-17T23:59:59",
+        "content": "probe: recurring",
+        "date_added": "2026-10-17T10:17:13.697585Z",
+        "due_date": "2026-10-18T22:59:59.000000Z",
+        "has_time": false,
+        "is_recurring": true,
+        "note_count": 0,
+        "priority": 1,
+        "was_overdue": false
+      },
+      "extra_data_id": null,
+      "id": "activity-1",
+      "initiator_id": "user-1",
+      "object_id": "task-recurring",
+      "object_type": "item",
+      "parent_item_id": null,
+      "parent_project_id": "project-probe"
+    },
+    {
+      "event_date": "2026-10-17T10:17:15.639560Z",
+      "event_type": "updated",
+      "extra_data": {
+        "client": "Python-urllib/3.14",
+        "content": "probe: remove my date",
+        "last_due_date": "2026-10-18T22:59:59.000000Z",
+        "note_count": 0
+      },
+      "extra_data_id": null,
+      "id": "activity-2",
+      "initiator_id": "user-1",
+      "object_id": "task-undate",
+      "object_type": "item",
+      "parent_item_id": null,
+      "parent_project_id": "project-probe"
+    },
+    {
+      "event_date": "2026-10-17T10:17:14.995614Z",
+      "event_type": "deleted",
+      "extra_data": {
+        "client": "Python-urllib/3.14",
+        "content": "probe: delete me",
+        "note_count": 0
+      },
+      "extra_data_id": null,
+      "id": "activity-3",
+      "initiator_id": "user-1",
+      "object_id": "task-delete",
+      "object_type": "item",
+      "parent_item_id": null,
+      "parent_project_id": "project-probe"
+    },
+    {
+      "event_date": "2026-10-17T10:17:14.294493Z",
+      "event_type": "completed",
+      "extra_data": {
+        "added_by_uid": "user-1",
+        "child_order": 1,
+        "client": "Python-urllib/3.14",
+        "completed_date_source": "due_date",
+        "completed_due_date": "2026-10-18T22:59:59.000000Z",
+        "completed_due_date_local": "2026-10-18T23:59:59",
+        "content": "probe: complete me",
+        "date_added": "2026-10-17T10:17:13.272947Z",
+        "has_time": false,
+        "note_count": 0,
+        "priority": 1,
+        "was_overdue": false
+      },
+      "extra_data_id": null,
+      "id": "activity-4",
+      "initiator_id": "user-1",
+      "object_id": "task-complete",
+      "object_type": "item",
+      "parent_item_id": null,
+      "parent_project_id": "project-probe"
+    },
+    {
+      "event_date": "2026-10-17T10:17:13.719360Z",
+      "event_type": "added",
+      "extra_data": {
+        "client": "Python-urllib/3.14",
+        "content": "probe: recurring",
+        "note_count": 0
+      },
+      "extra_data_id": null,
+      "id": "activity-5",
+      "initiator_id": "user-1",
+      "object_id": "task-recurring",
+      "object_type": "item",
+      "parent_item_id": null,
+      "parent_project_id": "project-probe"
+    },
+    {
+      "event_date": "2026-10-17T10:17:13.582787Z",
+      "event_type": "added",
+      "extra_data": {
+        "client": "Python-urllib/3.14",
+        "content": "probe: remove my date",
+        "note_count": 0
+      },
+      "extra_data_id": null,
+      "id": "activity-6",
+      "initiator_id": "user-1",
+      "object_id": "task-undate",
+      "object_type": "item",
+      "parent_item_id": null,
+      "parent_project_id": "project-probe"
+    },
+    {
+      "event_date": "2026-10-17T10:17:13.448572Z",
+      "event_type": "added",
+      "extra_data": {
+        "client": "Python-urllib/3.14",
+        "content": "probe: delete me",
+        "note_count": 0
+      },
+      "extra_data_id": null,
+      "id": "activity-7",
+      "initiator_id": "user-1",
+      "object_id": "task-delete",
+      "object_type": "item",
+      "parent_item_id": null,
+      "parent_project_id": "project-probe"
+    },
+    {
+      "event_date": "2026-10-17T10:17:13.295805Z",
+      "event_type": "added",
+      "extra_data": {
+        "client": "Python-urllib/3.14",
+        "content": "probe: complete me",
+        "note_count": 0
+      },
+      "extra_data_id": null,
+      "id": "activity-8",
+      "initiator_id": "user-1",
+      "object_id": "task-complete",
+      "object_type": "item",
+      "parent_item_id": null,
+      "parent_project_id": "project-probe"
+    }
+  ]
+}

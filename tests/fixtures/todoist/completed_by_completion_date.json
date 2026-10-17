@@ -1,0 +1,40 @@
+{
+  "items": [
+    {
+      "added_at": "2026-10-17T10:17:13.272947Z",
+      "added_by_uid": "user-1",
+      "assigned_by_uid": null,
+      "checked": true,
+      "child_order": 1,
+      "completed_at": "2026-10-17T10:17:14.288710Z",
+      "completed_by_uid": "user-1",
+      "completed_count": 1,
+      "content": "probe: complete me",
+      "day_order": -1,
+      "deadline": null,
+      "description": "",
+      "due": {
+        "date": "2026-10-18",
+        "is_recurring": false,
+        "lang": "en",
+        "string": "tomorrow",
+        "timezone": null
+      },
+      "duration": null,
+      "id": "task-complete",
+      "is_collapsed": false,
+      "is_deleted": false,
+      "labels": [],
+      "note_count": 0,
+      "order_key": "a2MJl",
+      "parent_id": null,
+      "postponed_count": 0,
+      "priority": 1,
+      "project_id": "project-probe",
+      "responsible_uid": null,
+      "section_id": null,
+      "updated_at": "2026-10-17T10:17:14.299071Z",
+      "user_id": "user-1"
+    }
+  ]
+}
