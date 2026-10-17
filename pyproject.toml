@@ -1,0 +1,31 @@
+[project]
+name = "todoist-gcal-sync"
+version = "0.1.0"
+description = "Two-way sync between Todoist and a Google Calendar"
+requires-python = ">=3.14"
+dependencies = [
+    "pyyaml>=6.0.3",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.414",
+    "pytest>=9.1.1",
+    "types-pyyaml>=6.0.12.20260906",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["tests"]
+testpaths = ["tests"]
+
+[tool.pyright]
+include = ["src", "tests"]
+strict = ["src"]
+
+[tool.uv]
+# The devcontainer's system Python ships without parts of the stdlib.
+python-preference = "only-managed"

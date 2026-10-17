@@ -6,9 +6,16 @@
 
 **Status:** ready-for-agent
 
-- [ ] pytest suite runs with `uv run pytest`, and all tests go through the cycle entry point
-- [ ] Fakes issue sync tokens and return only what changed since the token
-- [ ] Timed task → timed event with `todoistId`, mapping stored in SQLite
-- [ ] Second cycle with no user changes → zero writes on both sides
-- [ ] Dry-run: planned writes logged, fakes unchanged, tokens and snapshots not advanced
-- [ ] Tests read as behavior (given tasks/events → after cycle, tasks/events look like this)
+- [x] pytest suite runs with `uv run pytest`, and all tests go through the cycle entry point
+- [x] Fakes issue sync tokens and return only what changed since the token
+- [x] Timed task → timed event with `todoistId`, mapping stored in SQLite
+- [x] Second cycle with no user changes → zero writes on both sides
+- [x] Dry-run: planned writes logged, fakes unchanged, tokens and snapshots not advanced
+- [x] Tests read as behavior (given tasks/events → after cycle, tasks/events look like this)
+
+## Comments
+
+**2026-10-17 (agent):** Implemented: `run_cycle` in `src/todoist_gcal_sync/engine.py`, fakes in `tests/fakes.py`, tests in `tests/test_sync_cycle.py`. Notes for later tickets:
+- The engine fetches calendar changes but doesn't act on them yet. Echo suppression against event snapshots belongs to ticket 11.
+- Tasks that already have a mapping are skipped, so a retried cycle doesn't create duplicates. Ticket 06 replaces the skip with updates.
+- `pyproject.toml` pins uv-managed Python because the devcontainer's system Python is missing stdlib modules (e.g. `shlex`).
