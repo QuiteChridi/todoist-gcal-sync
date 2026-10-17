@@ -9,3 +9,5 @@ __pycache__/
 secrets/
 *service-account*.json
 /*.json
+# Local config with the real calendar id; config.example.yaml is the template
+config.yaml
