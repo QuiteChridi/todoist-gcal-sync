@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** resolved
+**Status:** done
 
 - [x] Script exists and runs with the Todoist token from `.env`
 - [x] Findings recorded under `## Comments`: is `checked` reported? is `is_deleted` reported? what changes for a recurring completion (is `checked` still false, does the due date advance, what does `/activities` show)?
