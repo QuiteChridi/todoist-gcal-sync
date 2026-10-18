@@ -8,5 +8,8 @@ calendar_id: your-calendar-id@group.calendar.google.com
 # Length of events for timed tasks that have no duration.
 default_duration_minutes: 60
 
+# Minutes to wait between sync cycles.
+interval_minutes: 1
+
 # Log planned writes without making them.
 dry_run: true

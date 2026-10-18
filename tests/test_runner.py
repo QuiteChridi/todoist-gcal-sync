@@ -1,0 +1,84 @@
+import logging
+from collections.abc import Callable
+
+import pytest
+
+from todoist_gcal_sync.runner import Pinger, run_forever
+
+
+class StopLoop(Exception):
+    """Raised by the fake sleep to end the otherwise endless loop."""
+
+
+class FakePinger:
+    def __init__(self) -> None:
+        self.pings = 0
+
+    def ping(self) -> None:
+        self.pings += 1
+
+
+class FakeSleep:
+    """Records each wait and stops the loop after `cycles` cycles."""
+
+    def __init__(self, cycles: int) -> None:
+        self.cycles = cycles
+        self.waits: list[float] = []
+
+    def __call__(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        if len(self.waits) >= self.cycles:
+            raise StopLoop
+
+
+def run(cycle: Callable[[], None], pinger: Pinger, cycles: int, interval_seconds: float = 120) -> FakeSleep:
+    sleep = FakeSleep(cycles)
+    with pytest.raises(StopLoop):
+        run_forever(cycle, pinger, interval_seconds=interval_seconds, sleep=sleep)
+    return sleep
+
+
+def test_each_successful_cycle_pings_and_waits_the_interval() -> None:
+    cycles_run: list[int] = []
+    pinger = FakePinger()
+
+    sleep = run(lambda: cycles_run.append(1), pinger, cycles=3)
+
+    assert len(cycles_run) == 3
+    assert pinger.pings == 3
+    assert sleep.waits == [120, 120, 120]
+
+
+def test_failed_cycle_logs_the_error_skips_the_ping_and_the_next_cycle_still_runs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    outcomes = iter([None, RuntimeError("Todoist is down"), None])
+    pinger = FakePinger()
+
+    def cycle() -> None:
+        if (error := next(outcomes)) is not None:
+            raise error
+
+    with caplog.at_level(logging.ERROR):
+        sleep = run(cycle, pinger, cycles=3)
+
+    assert pinger.pings == 2
+    assert sleep.waits == [120, 120, 120]
+    [record] = caplog.records
+    assert "cycle failed" in record.getMessage()
+    assert record.exc_info is not None and "Todoist is down" in str(record.exc_info[1])
+
+
+class UnreachablePinger:
+    def ping(self) -> None:
+        raise ConnectionError("hc-ping.com unreachable")
+
+
+def test_failed_ping_is_logged_and_the_loop_keeps_going(caplog: pytest.LogCaptureFixture) -> None:
+    cycles_run: list[int] = []
+
+    with caplog.at_level(logging.WARNING):
+        run(lambda: cycles_run.append(1), UnreachablePinger(), cycles=2)
+
+    assert len(cycles_run) == 2
+    assert [r.getMessage() for r in caplog.records] == ["healthchecks.io ping failed"] * 2

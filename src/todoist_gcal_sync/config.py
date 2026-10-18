@@ -17,6 +17,7 @@ class ConfigError(ValueError):
 class Config:
     calendar_id: str
     default_duration_minutes: int = 60
+    interval_minutes: int = 2
     dry_run: bool = False
 
 
@@ -26,7 +27,7 @@ def load_config(path: Path) -> Config:
         raise ConfigError(f"{path}: expected a mapping at the top level")
     data: dict[str, Any] = raw  # pyright: ignore[reportUnknownVariableType]
 
-    unknown = set(data) - {"calendar_id", "default_duration_minutes", "dry_run"}
+    unknown = set(data) - {"calendar_id", "default_duration_minutes", "interval_minutes", "dry_run"}
     if unknown:
         raise ConfigError(f"{path}: unknown keys: {', '.join(sorted(unknown))}")
 
@@ -34,15 +35,25 @@ def load_config(path: Path) -> Config:
     if not isinstance(calendar_id, str) or not calendar_id:
         raise ConfigError(f"{path}: calendar_id is required")
 
-    duration = data.get("default_duration_minutes", 60)
-    if not isinstance(duration, int) or isinstance(duration, bool) or duration <= 0:
-        raise ConfigError(f"{path}: default_duration_minutes must be a positive integer")
+    def positive_int(key: str, default: int) -> int:
+        value = data.get(key, default)
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            raise ConfigError(f"{path}: {key} must be a positive integer")
+        return value
+
+    duration = positive_int("default_duration_minutes", 60)
+    interval = positive_int("interval_minutes", 2)
 
     dry_run = data.get("dry_run", False)
     if not isinstance(dry_run, bool):
         raise ConfigError(f"{path}: dry_run must be true or false")
 
-    return Config(calendar_id=calendar_id, default_duration_minutes=duration, dry_run=dry_run)
+    return Config(
+        calendar_id=calendar_id,
+        default_duration_minutes=duration,
+        interval_minutes=interval,
+        dry_run=dry_run,
+    )
 
 
 @dataclass(frozen=True)
@@ -50,6 +61,8 @@ class Secrets:
     todoist_api_token: str
     service_account_key_file: Path
     """The Google service-account key; the file itself is never committed."""
+    healthchecks_ping_url: str | None = None
+    """Pinged after each successful cycle; only the service needs it."""
 
 
 def load_secrets(env_file: Path, environ: Mapping[str, str] = os.environ) -> Secrets:
@@ -70,6 +83,7 @@ def load_secrets(env_file: Path, environ: Mapping[str, str] = os.environ) -> Sec
     return Secrets(
         todoist_api_token=required("TODOIST_API_TOKEN"),
         service_account_key_file=Path(required("GOOGLE_SERVICE_ACCOUNT_KEY_FILE")),
+        healthchecks_ping_url=values.get("HEALTHCHECKS_PING_URL") or None,
     )
 
 

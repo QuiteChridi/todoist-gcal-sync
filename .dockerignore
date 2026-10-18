@@ -1,0 +1,6 @@
+# Only what the image needs; keeps secrets, config and state out of it.
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!src

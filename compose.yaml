@@ -1,0 +1,33 @@
+services:
+  sync:
+    build: .
+    restart: unless-stopped
+    # Python as PID 1 ignores SIGTERM; tini forwards it so `docker compose
+    # down` stops the service at once. A cycle cut short is retried safely.
+    init: true
+    env_file: .env
+    environment:
+      GOOGLE_SERVICE_ACCOUNT_KEY_FILE: /run/secrets/google-service-account.json
+    # Long syntax so a missing config.yaml or key fails `up` with an error
+    # instead of Docker creating an empty directory in its place.
+    volumes:
+      - type: bind
+        source: ./config.yaml
+        target: /config/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./secrets/service-account.json
+        target: /run/secrets/google-service-account.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - state:/data
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  state:
