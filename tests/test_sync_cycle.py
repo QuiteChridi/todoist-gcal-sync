@@ -34,7 +34,7 @@ def write_config(tmp_path: Path, body: str) -> Config:
 
 @pytest.fixture
 def world(tmp_path: Path) -> World:
-    return World(write_config(tmp_path, "calendar_id: todoist@group.calendar.google.com\n"))
+    return World(write_config(tmp_path, ""))
 
 
 def test_timed_task_becomes_timed_event_carrying_task_id(world: World) -> None:
@@ -71,7 +71,7 @@ def test_echo_suppression_second_cycle_without_user_changes_writes_nothing(world
 def test_dry_run_logs_planned_writes_and_changes_nothing(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    world = World(write_config(tmp_path, "calendar_id: cal\ndry_run: true\n"))
+    world = World(write_config(tmp_path, "dry_run: true\n"))
     world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
     tasks_before = world.todoist.tasks()
 
@@ -86,7 +86,7 @@ def test_dry_run_logs_planned_writes_and_changes_nothing(
 
 
 def test_switching_from_dry_run_to_live_carries_out_the_same_plan(tmp_path: Path) -> None:
-    world = World(write_config(tmp_path, "calendar_id: cal\ndry_run: true\n"))
+    world = World(write_config(tmp_path, "dry_run: true\n"))
     world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
     world.cycle()
     world.cycle()

@@ -1,9 +1,5 @@
-# Copy to config.yaml (gitignored) and fill in your own values.
-
-# The "Todoist" calendar's id: Google Calendar → Settings → the calendar →
-# "Integrate calendar" → Calendar ID. Share the calendar with the service
-# account ("Make changes to events").
-calendar_id: your-calendar-id@group.calendar.google.com
+# Copy to config.yaml (gitignored) and adjust. How the sync behaves; which
+# accounts and calendar it syncs is set in .env.
 
 # Length of events for timed tasks that have no duration.
 default_duration_minutes: 60

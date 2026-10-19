@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> None:
         raise ConfigError(f"HEALTHCHECKS_PING_URL is not set in the environment or {args.env}")
 
     todoist = TodoistAdapter.from_token(secrets.todoist_api_token)
-    calendar = GoogleCalendarAdapter.from_service_account_file(secrets.service_account_key_file, config.calendar_id)
+    calendar = GoogleCalendarAdapter.from_service_account_file(secrets.service_account_key_file, secrets.calendar_id)
     store = StateStore.open(str(args.state))
     log.info(
         "starting: every %d min, %s, state in %s",

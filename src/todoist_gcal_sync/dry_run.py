@@ -4,8 +4,9 @@ print the planned writes:
     uv run python -m todoist_gcal_sync.dry_run [--config config.yaml] [--env PATH]
 
 Secrets come from the environment, or else from the `--env` file (default
-`~/.config/todoist-gcal-sync/.env`): `TODOIST_API_TOKEN` and
-`GOOGLE_SERVICE_ACCOUNT_KEY_FILE`, the path to the service-account key.
+`~/.config/todoist-gcal-sync/.env`): `TODOIST_API_TOKEN`,
+`GOOGLE_SERVICE_ACCOUNT_KEY_FILE` (the path to the service-account key) and
+`GOOGLE_CALENDAR_ID`.
 
 Nothing is written to either side. Without `--state` the cycle starts from an
 empty state store, so it plans what a first live cycle would do.
@@ -38,7 +39,7 @@ def main(argv: list[str] | None = None) -> None:
 
     run_cycle(
         TodoistAdapter.from_token(secrets.todoist_api_token),
-        GoogleCalendarAdapter.from_service_account_file(secrets.service_account_key_file, config.calendar_id),
+        GoogleCalendarAdapter.from_service_account_file(secrets.service_account_key_file, secrets.calendar_id),
         StateStore.open(args.state),
         config,
         clock=lambda: datetime.now(UTC),

@@ -55,11 +55,11 @@ Fill in `.env`:
 
 - `TODOIST_API_TOKEN`: Todoist → Settings → Integrations → Developer.
 - `HEALTHCHECKS_PING_URL`: the check's ping URL.
+- `GOOGLE_CALENDAR_ID`: the Calendar ID from step 2.
 - `GOOGLE_SERVICE_ACCOUNT_KEY_FILE`: only used for local runs. Docker Compose
   mounts `secrets/service-account.json` and overrides it.
 
-Fill in `config.yaml`: set `calendar_id` to the Calendar ID from step 2 and keep
-`dry_run: true` for now. Both files are gitignored.
+In `config.yaml`, keep `dry_run: true` for now. Both files are gitignored.
 
 `.env`, `config.yaml` and `secrets/service-account.json` must all exist before
 `docker compose up`; Compose refuses to start without them.

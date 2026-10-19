@@ -99,8 +99,8 @@ A small Python service runs as a Docker Compose container on my VPS. Every 2 min
 50. As the operator, I want incremental syncs on both sides, using the Todoist `sync_token` and the Google `syncToken`, so that each cycle only fetches what changed.
 51. As the operator, I want the sync to fall back to a full resync when Google returns 410 Gone, so that an expired sync token never breaks the sync.
 52. As the operator, I want the mapping, the last-synced snapshots of both sides and both sync tokens kept in SQLite on a Docker volume, so that state survives restarts and rebuilds.
-53. As the operator, I want the excluded projects, exclude label, default duration, interval, calendar id, history window and dry-run flag configured in `config.yaml`, so that I can change behavior without touching code.
-54. As the operator, I want the Todoist token and healthchecks.io URL in `.env`, and the Google service-account key mounted as a file, so that secrets are never committed.
+53. As the operator, I want the excluded projects, exclude label, default duration, interval, history window and dry-run flag configured in `config.yaml`, so that I can change behavior without touching code.
+54. As the operator, I want the Todoist token, healthchecks.io URL and calendar id in `.env`, and the Google service-account key mounted as a file, so that secrets and account-specific settings are never committed.
 55. As the operator, I want the sync to authenticate to Google with a service account that the calendar is shared with, so that there are no OAuth refresh tokens to expire.
 56. As the operator, I want a dry-run mode that logs every planned write on both sides without making it, so that I can check the plan before going live.
 57. As the operator, I want a healthchecks.io ping after every successful cycle, so that I get an email when the sync stops and when it recovers.

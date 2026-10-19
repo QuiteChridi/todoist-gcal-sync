@@ -1,4 +1,5 @@
-"""Loading and validating `config.yaml` and the secrets from `.env`."""
+"""Loading and validating `config.yaml` (how the sync behaves) and `.env`
+(the secrets, and which accounts and calendar to sync)."""
 
 import os
 from collections.abc import Mapping
@@ -15,7 +16,6 @@ class ConfigError(ValueError):
 
 @dataclass(frozen=True)
 class Config:
-    calendar_id: str
     default_duration_minutes: int = 60
     interval_minutes: int = 2
     dry_run: bool = False
@@ -27,13 +27,11 @@ def load_config(path: Path) -> Config:
         raise ConfigError(f"{path}: expected a mapping at the top level")
     data: dict[str, Any] = raw  # pyright: ignore[reportUnknownVariableType]
 
-    unknown = set(data) - {"calendar_id", "default_duration_minutes", "interval_minutes", "dry_run"}
+    if "calendar_id" in data:
+        raise ConfigError(f"{path}: calendar_id has moved to .env as GOOGLE_CALENDAR_ID")
+    unknown = set(data) - {"default_duration_minutes", "interval_minutes", "dry_run"}
     if unknown:
         raise ConfigError(f"{path}: unknown keys: {', '.join(sorted(unknown))}")
-
-    calendar_id = data.get("calendar_id")
-    if not isinstance(calendar_id, str) or not calendar_id:
-        raise ConfigError(f"{path}: calendar_id is required")
 
     def positive_int(key: str, default: int) -> int:
         value = data.get(key, default)
@@ -49,7 +47,6 @@ def load_config(path: Path) -> Config:
         raise ConfigError(f"{path}: dry_run must be true or false")
 
     return Config(
-        calendar_id=calendar_id,
         default_duration_minutes=duration,
         interval_minutes=interval,
         dry_run=dry_run,
@@ -58,9 +55,13 @@ def load_config(path: Path) -> Config:
 
 @dataclass(frozen=True)
 class Secrets:
+    """What `.env` holds: the secrets, and which accounts and calendar to sync."""
+
     todoist_api_token: str
     service_account_key_file: Path
     """The Google service-account key; the file itself is never committed."""
+    calendar_id: str
+    """The "Todoist" calendar, shared with the service account."""
     healthchecks_ping_url: str | None = None
     """Pinged after each successful cycle; only the service needs it."""
 
@@ -83,6 +84,7 @@ def load_secrets(env_file: Path, environ: Mapping[str, str] = os.environ) -> Sec
     return Secrets(
         todoist_api_token=required("TODOIST_API_TOKEN"),
         service_account_key_file=Path(required("GOOGLE_SERVICE_ACCOUNT_KEY_FILE")),
+        calendar_id=required("GOOGLE_CALENDAR_ID"),
         healthchecks_ping_url=values.get("HEALTHCHECKS_PING_URL") or None,
     )
 
