@@ -11,3 +11,5 @@ secrets/
 /*.json
 # Local config (project names once the exclude list exists); config.example.yaml is the template
 config.yaml
+# Local Compose overrides, e.g. a .env and key outside the repo
+compose.override.yaml

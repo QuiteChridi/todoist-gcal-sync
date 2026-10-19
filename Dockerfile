@@ -14,8 +14,9 @@ RUN uv sync --locked --no-dev
 
 # uid 1000 so a key file owned by the usual first user on the host is readable.
 # /data is created here so a fresh named volume inherits its ownership.
-RUN useradd --uid 1000 --create-home sync && mkdir /data && chown sync /data
-USER sync
+# Not named "sync": Debian already has a system user of that name.
+RUN useradd --uid 1000 --create-home app && mkdir /data && chown app /data
+USER app
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1
 
