@@ -4,10 +4,10 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] Successful cycle → healthchecks.io pinged; failed cycle → error logged, no ping, the next cycle still runs
-- [ ] `docker compose up -d --build` starts the service; state survives a container rebuild
+- [x] `docker compose up -d --build` starts the service; state survives a container rebuild
 - [x] README covers creating the "Todoist" calendar (non-green color), sharing it with the service account, `.env` and key setup, dry-run first, switching to live, and disconnecting the native integration
 - [x] Runner behavior tested with a fake cycle and a fake pinger
 
