@@ -62,7 +62,9 @@ Fill in `.env`:
 In `config.yaml`, keep `dry_run: true` for now. Both files are gitignored.
 
 `.env`, `config.yaml` and `secrets/service-account.json` must all exist before
-`docker compose up`; Compose refuses to start without them.
+`docker compose up`. A missing `.env` stops Compose; a missing `config.yaml` or
+key makes Docker create an empty directory in its place, and the service then
+fails at startup reading it. Delete that directory and create the file.
 
 ## Rollout
 

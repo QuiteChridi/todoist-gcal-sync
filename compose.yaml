@@ -8,21 +8,14 @@ services:
     env_file: .env
     environment:
       GOOGLE_SERVICE_ACCOUNT_KEY_FILE: /run/secrets/google-service-account.json
-    # Long syntax so a missing config.yaml or key fails `up` with an error
-    # instead of Docker creating an empty directory in its place.
+    # `z` relabels the files so containers may read them on SELinux hosts
+    # (e.g. Fedora); elsewhere it does nothing. Short syntax on purpose: the
+    # long syntax with `create_host_path: false` goes through Docker's mount
+    # API, which silently ignores SELinux relabeling. The cost is that a
+    # missing file becomes an empty directory, so startup fails reading it.
     volumes:
-      - type: bind
-        source: ./config.yaml
-        target: /config/config.yaml
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ./secrets/service-account.json
-        target: /run/secrets/google-service-account.json
-        read_only: true
-        bind:
-          create_host_path: false
+      - ./config.yaml:/config/config.yaml:ro,z
+      - ./secrets/service-account.json:/run/secrets/google-service-account.json:ro,z
       - state:/data
     logging:
       options:
