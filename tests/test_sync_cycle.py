@@ -1,7 +1,8 @@
 import logging
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -101,11 +102,11 @@ def test_switching_from_dry_run_to_live_carries_out_the_same_plan(tmp_path: Path
 def test_cycle_that_fails_partway_is_retried_without_duplicate_events(world: World) -> None:
     world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
     world.todoist.add_task("t2", "Call Anna", due_datetime=datetime(2026, 10, 18, 11, 0, tzinfo=UTC))
-    world.calendar.failing_inserts = {"t2"}
+    world.calendar.failing_tasks = {"t2"}
     with pytest.raises(CalendarUnavailable):
         world.cycle()
 
-    world.calendar.failing_inserts = set()
+    world.calendar.failing_tasks = set()
     world.cycle()
 
     assert sorted(e.todoist_id or "" for e in world.calendar.events()) == ["t1", "t2"]
@@ -123,3 +124,378 @@ def test_expired_calendar_sync_token_falls_back_to_a_full_listing(world: World) 
 
     assert sorted(e.todoist_id or "" for e in world.calendar.events()) == ["t1", "t2"]
     assert world.calendar.writes == []
+
+
+def test_date_only_task_becomes_all_day_event(world: World) -> None:
+    world.todoist.add_task("t1", "Pay rent", due_date=date(2026, 10, 18))
+
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.summary == "Pay rent"
+    assert event.start == date(2026, 10, 18)
+    assert event.end == date(2026, 10, 19)
+    assert event.todoist_id == "t1"
+
+
+def test_title_change_updates_the_event(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.cycle()
+    [before] = world.calendar.events()
+
+    world.todoist.update_task("t1", content="Write final report")
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.id == before.id
+    assert event.summary == "Write final report"
+    assert event.start == datetime(2026, 10, 18, 9, 0, tzinfo=UTC)
+
+
+def test_moving_the_task_moves_the_event_and_keeps_its_length(world: World) -> None:
+    world.todoist.add_task(
+        "t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC), duration_minutes=30
+    )
+    world.cycle()
+
+    world.todoist.update_task("t1", due_datetime=datetime(2026, 10, 20, 14, 0, tzinfo=UTC))
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.start == datetime(2026, 10, 20, 14, 0, tzinfo=UTC)
+    assert event.end == datetime(2026, 10, 20, 14, 30, tzinfo=UTC)
+
+
+def test_duration_change_resizes_the_event(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.cycle()
+
+    world.todoist.update_task("t1", duration_minutes=90)
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.start == datetime(2026, 10, 18, 9, 0, tzinfo=UTC)
+    assert event.end == datetime(2026, 10, 18, 10, 30, tzinfo=UTC)
+
+
+def test_removing_the_duration_falls_back_to_the_configured_default(tmp_path: Path) -> None:
+    world = World(write_config(tmp_path, "default_duration_minutes: 45\n"))
+    world.todoist.add_task(
+        "t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC), duration_minutes=120
+    )
+    world.cycle()
+
+    world.todoist.update_task("t1", duration_minutes=None)
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.end == datetime(2026, 10, 18, 9, 45, tzinfo=UTC)
+
+
+def test_dropping_the_time_turns_the_event_all_day_and_back(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.cycle()
+
+    world.todoist.update_task("t1", due_datetime=None, due_date=date(2026, 10, 18))
+    world.cycle()
+    [all_day] = world.calendar.events()
+    assert (all_day.start, all_day.end) == (date(2026, 10, 18), date(2026, 10, 19))
+
+    world.todoist.update_task("t1", due_datetime=datetime(2026, 10, 18, 15, 0, tzinfo=UTC), due_date=None)
+    world.cycle()
+    [timed] = world.calendar.events()
+    assert (timed.start, timed.end) == (
+        datetime(2026, 10, 18, 15, 0, tzinfo=UTC),
+        datetime(2026, 10, 18, 16, 0, tzinfo=UTC),
+    )
+    assert timed.id == all_day.id
+
+
+def test_moving_an_all_day_task_moves_the_event(world: World) -> None:
+    world.todoist.add_task("t1", "Pay rent", due_date=date(2026, 10, 18))
+    world.cycle()
+
+    world.todoist.update_task("t1", due_date=date(2026, 11, 1))
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert (event.start, event.end) == (date(2026, 11, 1), date(2026, 11, 2))
+
+
+def test_removing_the_date_deletes_the_event(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.todoist.add_task("t2", "Call Anna", due_datetime=datetime(2026, 10, 18, 11, 0, tzinfo=UTC))
+    world.cycle()
+
+    world.todoist.update_task("t1", due_datetime=None)
+    world.cycle()
+
+    assert [e.todoist_id for e in world.calendar.events()] == ["t2"]
+
+
+def test_adding_a_date_to_an_undated_task_creates_an_event(world: World) -> None:
+    world.todoist.add_task("t1", "Write report")
+    world.cycle()
+    assert world.calendar.events() == []
+
+    world.todoist.update_task("t1", due_date=date(2026, 10, 18))
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.todoist_id == "t1"
+
+
+def test_date_removed_and_added_back_gives_a_fresh_event(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.cycle()
+    world.todoist.update_task("t1", due_datetime=None)
+    world.cycle()
+
+    world.todoist.update_task("t1", due_datetime=datetime(2026, 10, 19, 9, 0, tzinfo=UTC))
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.todoist_id == "t1"
+    assert event.start == datetime(2026, 10, 19, 9, 0, tzinfo=UTC)
+
+
+def test_deleting_the_task_deletes_the_event(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.todoist.add_task("t2", "Call Anna", due_date=date(2026, 10, 18))
+    world.cycle()
+
+    world.todoist.delete_task("t1")
+    world.todoist.delete_task("t2")
+    world.cycle()
+
+    assert world.calendar.events() == []
+    world.calendar.writes.clear()
+    world.cycle()
+    assert world.calendar.writes == []
+
+
+VIENNA = ZoneInfo("Europe/Vienna")
+
+
+def test_task_time_is_read_in_the_account_time_zone(world: World) -> None:
+    world.todoist.add_task(
+        "t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=VIENNA), duration_minutes=30
+    )
+
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.start == datetime(2026, 10, 18, 7, 0, tzinfo=UTC)
+    assert event.end == datetime(2026, 10, 18, 7, 30, tzinfo=UTC)
+
+
+def test_duration_is_elapsed_time_across_a_daylight_saving_change(world: World) -> None:
+    # Vienna leaves summer time at 03:00 on 2026-10-25; 01:30 is 23:30 UTC.
+    world.todoist.add_task(
+        "t1", "Night shift", due_datetime=datetime(2026, 10, 25, 1, 30, tzinfo=VIENNA), duration_minutes=90
+    )
+
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.start == datetime(2026, 10, 24, 23, 30, tzinfo=UTC)
+    assert event.end == datetime(2026, 10, 25, 1, 0, tzinfo=UTC)
+    world.calendar.writes.clear()
+    world.cycle()
+    assert world.calendar.writes == []
+
+
+def test_cycle_failing_partway_through_updates_and_deletes_is_completed_next_cycle(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.todoist.add_task("t2", "Call Anna", due_datetime=datetime(2026, 10, 18, 11, 0, tzinfo=UTC))
+    world.todoist.add_task("t3", "Pay rent", due_date=date(2026, 10, 18))
+    world.cycle()
+    world.todoist.update_task("t1", content="Write final report")
+    world.todoist.delete_task("t3")
+    world.todoist.update_task("t2", due_datetime=datetime(2026, 10, 19, 11, 0, tzinfo=UTC))
+    world.todoist.add_task("t4", "Book flights", due_date=date(2026, 10, 20))
+    world.calendar.failing_tasks = {"t2"}
+    with pytest.raises(CalendarUnavailable):
+        world.cycle()
+
+    world.calendar.failing_tasks = set()
+    world.calendar.writes.clear()
+    world.cycle()
+
+    events = {e.todoist_id or "": e for e in world.calendar.events()}
+    assert sorted(events) == ["t1", "t2", "t4"]
+    assert events["t1"].summary == "Write final report"
+    assert events["t2"].start == datetime(2026, 10, 19, 11, 0, tzinfo=UTC)
+    # The t1 patch went through before the failure and isn't repeated.
+    assert sorted(kind for kind, _ in world.calendar.writes) == ["delete", "insert", "patch"]
+
+
+def test_dry_run_logs_planned_patches_and_deletes_and_changes_nothing(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.todoist.add_task("t2", "Call Anna", due_datetime=datetime(2026, 10, 18, 11, 0, tzinfo=UTC))
+    world.cycle()
+    events_before = world.calendar.events()
+    world.calendar.writes.clear()
+    world.todoist.update_task("t1", content="Write final report")
+    world.todoist.delete_task("t2")
+    world.config = replace(world.config, dry_run=True)
+
+    with caplog.at_level(logging.INFO):
+        world.cycle()
+
+    assert "patch event" in caplog.text
+    assert "Write final report" in caplog.text
+    assert "delete event" in caplog.text
+    assert world.calendar.writes == []
+    assert world.calendar.events() == events_before
+
+    world.config = replace(world.config, dry_run=False)
+    world.cycle()
+    [event] = world.calendar.events()
+    assert event.summary == "Write final report"
+
+
+def test_deleting_the_event_keeps_the_task_and_removes_its_date(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.todoist.add_task("t2", "Call Anna", due_date=date(2026, 10, 18))
+    world.cycle()
+    [event] = [e for e in world.calendar.events() if e.todoist_id == "t1"]
+
+    world.calendar.user_deletes_event(event.id or "")
+    world.cycle()
+
+    tasks = {t.id: t for t in world.todoist.tasks()}
+    assert tasks["t1"].content == "Write report"
+    assert (tasks["t1"].due_datetime, tasks["t1"].due_date) == (None, None)
+    assert tasks["t2"].due_date == date(2026, 10, 18)
+    assert [e.todoist_id for e in world.calendar.events()] == ["t2"]
+
+
+def test_task_whose_event_was_deleted_gets_a_new_event_when_dated_again(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.cycle()
+    [event] = world.calendar.events()
+    world.calendar.user_deletes_event(event.id or "")
+    world.cycle()
+
+    world.todoist.update_task("t1", due_datetime=datetime(2026, 10, 20, 9, 0, tzinfo=UTC))
+    world.cycle()
+
+    [new_event] = world.calendar.events()
+    assert new_event.todoist_id == "t1"
+    assert new_event.start == datetime(2026, 10, 20, 9, 0, tzinfo=UTC)
+
+
+LATER = datetime(2026, 10, 17, 8, 5, tzinfo=UTC)
+LATER_STILL = datetime(2026, 10, 17, 8, 10, tzinfo=UTC)
+
+
+def test_task_edited_after_its_event_was_deleted_keeps_its_date_and_gets_a_new_event(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.cycle()
+    [event] = world.calendar.events()
+    world.calendar.now = LATER
+    world.calendar.user_deletes_event(event.id or "")
+    world.todoist.now = LATER_STILL
+    world.todoist.update_task("t1", content="Write final report")
+
+    world.cycle()
+
+    [task] = world.todoist.tasks()
+    assert task.due_datetime == datetime(2026, 10, 18, 9, 0, tzinfo=UTC)
+    [new_event] = world.calendar.events()
+    assert new_event.todoist_id == "t1"
+    assert new_event.summary == "Write final report"
+
+
+def test_event_deleted_after_the_task_was_edited_removes_the_date(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.cycle()
+    [event] = world.calendar.events()
+    world.todoist.now = LATER
+    world.todoist.update_task("t1", content="Write final report")
+    world.calendar.now = LATER_STILL
+    world.calendar.user_deletes_event(event.id or "")
+
+    world.cycle()
+
+    [task] = world.todoist.tasks()
+    assert task.content == "Write final report"
+    assert task.due_datetime is None
+    assert world.calendar.events() == []
+
+
+def test_task_and_its_event_both_deleted_needs_no_writes(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.cycle()
+    [event] = world.calendar.events()
+    world.calendar.user_deletes_event(event.id or "")
+    world.todoist.now = LATER
+    world.todoist.delete_task("t1")
+    world.calendar.writes.clear()
+
+    world.cycle()
+
+    assert world.todoist.tasks() == []
+    assert world.calendar.events() == []
+    assert world.calendar.writes == []
+
+
+def test_cycles_after_a_calendar_deletion_write_nothing(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.cycle()
+    [event] = world.calendar.events()
+    world.calendar.user_deletes_event(event.id or "")
+    world.cycle()
+    tasks_after = world.todoist.tasks()
+    world.calendar.writes.clear()
+
+    world.todoist.now = LATER
+    world.calendar.now = LATER
+    world.cycle()
+    world.cycle()
+
+    assert world.todoist.tasks() == tasks_after
+    assert world.calendar.writes == []
+
+
+def test_our_own_event_deletes_are_not_sent_back_to_todoist(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.todoist.add_task("t2", "Call Anna", due_datetime=datetime(2026, 10, 18, 11, 0, tzinfo=UTC))
+    world.cycle()
+    world.todoist.update_task("t1", due_datetime=None)
+    world.cycle()
+    world.todoist.update_task("t1", due_datetime=datetime(2026, 10, 19, 9, 0, tzinfo=UTC))
+    world.todoist.now = LATER
+
+    world.cycle()
+
+    tasks = {t.id: t for t in world.todoist.tasks()}
+    assert tasks["t1"].due_datetime == datetime(2026, 10, 19, 9, 0, tzinfo=UTC)
+    assert sorted(e.todoist_id or "" for e in world.calendar.events()) == ["t1", "t2"]
+
+
+def test_dry_run_logs_the_planned_date_removal_and_changes_nothing(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.cycle()
+    [event] = world.calendar.events()
+    world.calendar.user_deletes_event(event.id or "")
+    tasks_before = world.todoist.tasks()
+    world.calendar.writes.clear()
+    world.config = replace(world.config, dry_run=True)
+
+    with caplog.at_level(logging.INFO):
+        world.cycle()
+
+    assert "remove the due date of task t1" in caplog.text
+    assert world.todoist.tasks() == tasks_before
+    assert world.calendar.writes == []
+
+    world.config = replace(world.config, dry_run=False)
+    world.cycle()
+    [task] = world.todoist.tasks()
+    assert task.due_datetime is None

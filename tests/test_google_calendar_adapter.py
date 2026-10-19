@@ -1,10 +1,10 @@
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
 
 from fake_transport import FakeTransport
-from todoist_gcal_sync.domain import Event, EventChanges, SyncTokenExpired
+from todoist_gcal_sync.domain import DeletedEvent, Event, EventChanges, SyncTokenExpired
 from todoist_gcal_sync.google_calendar import GoogleCalendarAdapter
 from todoist_gcal_sync.http import ApiError
 
@@ -145,16 +145,39 @@ def test_other_errors_raise() -> None:
         GoogleCalendarAdapter(transport, CALENDAR_ID).list_changes("tok")
 
 
-def test_cancelled_and_all_day_events_are_not_reported_yet() -> None:
+def test_cancelled_events_are_reported_as_deleted() -> None:
     transport = FakeTransport()
-    cancelled = {"kind": "calendar#event", "etag": '"9"', "id": "evt-gone", "status": "cancelled"}
-    all_day = google_event(id="evt-day", start={"date": "2026-10-18"}, end={"date": "2026-10-19"})
-    transport.respond(events_page([cancelled, all_day, google_event(id="evt1")], nextSyncToken="s"))
+    cancelled = google_event(id="evt-gone", status="cancelled", updated="2026-10-17T09:30:00.000Z")
+    transport.respond(events_page([cancelled, google_event(id="evt1")], nextSyncToken="s"))
 
     changes = GoogleCalendarAdapter(transport, CALENDAR_ID).list_changes("tok")
 
     assert isinstance(changes, EventChanges)
     assert [e.id for e in changes.events] == ["evt1"]
+    assert changes.deleted == [DeletedEvent(id="evt-gone", deleted_at=datetime(2026, 10, 17, 9, 30, tzinfo=UTC))]
+
+
+def test_cancelled_event_with_only_an_id_has_no_deletion_time() -> None:
+    transport = FakeTransport()
+    cancelled = {"kind": "calendar#event", "etag": '"9"', "id": "evt-gone", "status": "cancelled"}
+    transport.respond(events_page([cancelled], nextSyncToken="s"))
+
+    changes = GoogleCalendarAdapter(transport, CALENDAR_ID).list_changes("tok")
+
+    assert isinstance(changes, EventChanges)
+    assert changes.deleted == [DeletedEvent(id="evt-gone", deleted_at=None)]
+
+
+def test_all_day_events_are_listed_with_dates() -> None:
+    transport = FakeTransport()
+    all_day = google_event(id="evt-day", start={"date": "2026-10-18"}, end={"date": "2026-10-19"})
+    transport.respond(events_page([all_day], nextSyncToken="s"))
+
+    changes = GoogleCalendarAdapter(transport, CALENDAR_ID).list_changes("tok")
+
+    assert isinstance(changes, EventChanges)
+    [event] = changes.events
+    assert (event.start, event.end) == (date(2026, 10, 18), date(2026, 10, 19))
 
 
 def test_event_without_title_or_todoist_id_is_translated() -> None:
@@ -169,3 +192,98 @@ def test_event_without_title_or_todoist_id_is_translated() -> None:
     [event] = changes.events
     assert event.summary == ""
     assert event.todoist_id is None
+
+
+def test_insert_all_day_event_sends_dates() -> None:
+    transport = FakeTransport()
+    transport.respond(google_event(start={"date": "2026-10-18"}, end={"date": "2026-10-19"}))
+
+    stored = GoogleCalendarAdapter(transport, CALENDAR_ID).insert_event(
+        Event(summary="Pay rent", start=date(2026, 10, 18), end=date(2026, 10, 19), todoist_id="t1")
+    )
+
+    [request] = transport.requests
+    assert request.json is not None
+    assert request.json["start"] == {"date": "2026-10-18"}
+    assert request.json["end"] == {"date": "2026-10-19"}
+    assert (stored.start, stored.end) == (date(2026, 10, 18), date(2026, 10, 19))
+
+
+def test_patch_sends_the_fields_to_the_event_and_returns_it_as_stored() -> None:
+    transport = FakeTransport()
+    transport.respond(google_event(summary="Write final report", etag='"4"'))
+    adapter = GoogleCalendarAdapter(transport, CALENDAR_ID)
+
+    stored = adapter.patch_event(
+        Event(
+            summary="Write final report",
+            start=datetime(2026, 10, 18, 7, 0, tzinfo=UTC),
+            end=datetime(2026, 10, 18, 7, 30, tzinfo=UTC),
+            todoist_id="t1",
+            id="evt1",
+        )
+    )
+
+    [request] = transport.requests
+    assert request.method == "PATCH"
+    assert request.url == f"{EVENTS_URL}/evt1"
+    # The unused start/end form is cleared, so a patch can switch an event
+    # between all-day and timed.
+    assert request.json == {
+        "summary": "Write final report",
+        "start": {"dateTime": "2026-10-18T07:00:00+00:00", "date": None},
+        "end": {"dateTime": "2026-10-18T07:30:00+00:00", "date": None},
+        "extendedProperties": {"private": {"todoistId": "t1"}},
+    }
+    assert stored.summary == "Write final report"
+    assert stored.etag == '"4"'
+
+
+def test_patch_to_all_day_clears_the_times() -> None:
+    transport = FakeTransport()
+    transport.respond(google_event(start={"date": "2026-10-18"}, end={"date": "2026-10-19"}))
+
+    GoogleCalendarAdapter(transport, CALENDAR_ID).patch_event(
+        Event(summary="Write report", start=date(2026, 10, 18), end=date(2026, 10, 19), id="evt1")
+    )
+
+    [request] = transport.requests
+    assert request.json is not None
+    assert request.json["start"] == {"date": "2026-10-18", "dateTime": None}
+    assert request.json["end"] == {"date": "2026-10-19", "dateTime": None}
+
+
+def test_patch_error_raises() -> None:
+    transport = FakeTransport()
+    transport.respond({"error": {"code": 404, "message": "Not Found"}}, status=404)
+
+    with pytest.raises(ApiError, match="404"):
+        GoogleCalendarAdapter(transport, CALENDAR_ID).patch_event(
+            Event(summary="x", start=date(2026, 10, 18), end=date(2026, 10, 19), id="evt1")
+        )
+
+
+def test_delete_sends_delete_for_the_event() -> None:
+    transport = FakeTransport()
+    transport.respond(None, status=204)
+
+    GoogleCalendarAdapter(transport, CALENDAR_ID).delete_event("evt/1")
+
+    [request] = transport.requests
+    assert (request.method, request.url) == ("DELETE", f"{EVENTS_URL}/evt%2F1")
+
+
+@pytest.mark.parametrize("status", [404, 410])
+def test_deleting_an_event_that_is_already_gone_succeeds(status: int) -> None:
+    transport = FakeTransport()
+    transport.respond({"error": {"code": status, "message": "Gone"}}, status=status)
+
+    GoogleCalendarAdapter(transport, CALENDAR_ID).delete_event("evt1")
+
+
+def test_delete_error_raises() -> None:
+    transport = FakeTransport()
+    transport.respond({"error": {"code": 403, "message": "Forbidden"}}, status=403)
+
+    with pytest.raises(ApiError, match="403"):
+        GoogleCalendarAdapter(transport, CALENDAR_ID).delete_event("evt1")

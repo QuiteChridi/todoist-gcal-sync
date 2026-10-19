@@ -1,20 +1,23 @@
 """In-memory stand-ins for Todoist and Google Calendar.
 
 They behave like the real APIs where the sync engine can tell: they issue
-sync tokens and return only what changed since a token, and the calendar
+sync tokens and return only what changed since a token, Todoist reports
+deleted tasks as blanked-out tombstones, and the calendar
 assigns ids, etags and `updated` timestamps on write and reports the sync's
 own writes back on the next listing.
 """
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
+from typing import Any
 
-from todoist_gcal_sync.domain import Event, EventChanges, SyncTokenExpired, Task, TaskChanges
+from todoist_gcal_sync.domain import DeletedEvent, Event, EventChanges, SyncTokenExpired, Task, TaskChanges
 
 
 class FakeTodoist:
     def __init__(self, now: datetime) -> None:
-        self._now = now
+        self.now = now
+        """The time stamped on changes; tests move it to order changes."""
         self._version = 0
         self._tasks: dict[str, Task] = {}
         self._changed_at: dict[str, int] = {}
@@ -26,20 +29,33 @@ class FakeTodoist:
         id: str,
         content: str,
         due_datetime: datetime | None = None,
+        due_date: date | None = None,
         duration_minutes: int | None = None,
     ) -> Task:
         task = Task(
             id=id,
             content=content,
             due_datetime=due_datetime,
+            due_date=due_date,
             duration_minutes=duration_minutes,
-            updated_at=self._now,
+            updated_at=self.now,
         )
         self._store(task)
         return task
 
+    def update_task(self, id: str, **changes: Any) -> Task:
+        """Change fields of a task, e.g. `content` or `due_datetime`."""
+        task = replace(self._tasks[id], **changes, updated_at=self.now)
+        self._store(task)
+        return task
+
+    def delete_task(self, id: str) -> None:
+        """Delete a task. Like the real API, incremental sync then reports a
+        blanked-out tombstone: only `id` and `is_deleted` are meaningful."""
+        self._store(Task(id=id, content="", is_deleted=True))
+
     def tasks(self) -> list[Task]:
-        return list(self._tasks.values())
+        return [t for t in self._tasks.values() if not t.is_deleted]
 
     # -- TodoistPort --
 
@@ -47,6 +63,9 @@ class FakeTodoist:
         since = -1 if sync_token is None else int(sync_token)
         changed = [t for t in self._tasks.values() if self._changed_at[t.id] > since]
         return TaskChanges(tasks=changed, sync_token=str(self._version))
+
+    def remove_due_date(self, task_id: str) -> None:
+        self.update_task(task_id, due_datetime=None, due_date=None)
 
     def _store(self, task: Task) -> None:
         self._version += 1
@@ -60,19 +79,26 @@ class CalendarUnavailable(Exception):
 
 class FakeCalendar:
     def __init__(self, now: datetime) -> None:
-        self._now = now
+        self.now = now
+        """The time stamped on changes; tests move it to order changes."""
         self._version = 0
         self._next_id = 1
         self._events: dict[str, Event] = {}
+        self._deleted: dict[str, datetime] = {}
+        """When each deleted event was deleted."""
         self._changed_at: dict[str, int] = {}
-        self.writes: list[object] = []
-        self.failing_inserts: set[str] = set()
-        """Todoist ids whose event insert fails, as if the API errored."""
+        self.writes: list[tuple[str, object]] = []
+        self.failing_tasks: set[str] = set()
+        """Todoist ids whose event writes fail, as if the API errored."""
         self._token_epoch = 0
         """Tokens from an earlier epoch are rejected, like Google's 410 Gone."""
 
     def events(self) -> list[Event]:
         return list(self._events.values())
+
+    def user_deletes_event(self, event_id: str) -> None:
+        """Delete an event in the calendar UI."""
+        self._delete(event_id)
 
     def expire_sync_tokens(self) -> None:
         """Make every token issued so far invalid, as Google does at times."""
@@ -88,20 +114,48 @@ class FakeCalendar:
                 return SyncTokenExpired()
             since = int(version)
         changed = [e for e in self._events.values() if self._changed_at[e.id or ""] > since]
-        return EventChanges(events=changed, sync_token=f"{self._token_epoch}:{self._version}")
+        # Like Google, deletions show up in incremental listings only.
+        deleted = [
+            DeletedEvent(id=id, deleted_at=at)
+            for id, at in self._deleted.items()
+            if sync_token is not None and self._changed_at[id] > since
+        ]
+        return EventChanges(events=changed, deleted=deleted, sync_token=f"{self._token_epoch}:{self._version}")
 
     def insert_event(self, event: Event) -> Event:
-        if event.todoist_id in self.failing_inserts:
+        if event.todoist_id in self.failing_tasks:
             raise CalendarUnavailable(f"insert failed for task {event.todoist_id}")
         self.writes.append(("insert", event))
         stored = replace(event, id=f"evt{self._next_id}")
         self._next_id += 1
         return self._store(stored)
 
+    def patch_event(self, event: Event) -> Event:
+        assert event.id in self._events, f"no event {event.id}"
+        if event.todoist_id in self.failing_tasks:
+            raise CalendarUnavailable(f"patch failed for task {event.todoist_id}")
+        self.writes.append(("patch", event))
+        return self._store(event)
+
+    def delete_event(self, event_id: str) -> None:
+        event = self._events.get(event_id)
+        if event is None:
+            return
+        if event.todoist_id in self.failing_tasks:
+            raise CalendarUnavailable(f"delete failed for task {event.todoist_id}")
+        self.writes.append(("delete", event_id))
+        self._delete(event_id)
+
+    def _delete(self, event_id: str) -> None:
+        del self._events[event_id]
+        self._version += 1
+        self._deleted[event_id] = self.now
+        self._changed_at[event_id] = self._version
+
     def _store(self, event: Event) -> Event:
         assert event.id is not None
         self._version += 1
-        stored = replace(event, etag=f'"{self._version}"', updated=self._now)
+        stored = replace(event, etag=f'"{self._version}"', updated=self.now)
         self._events[event.id] = stored
         self._changed_at[event.id] = self._version
         return stored

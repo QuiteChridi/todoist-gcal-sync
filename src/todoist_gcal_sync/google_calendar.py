@@ -1,6 +1,6 @@
 """The Calendar adapter: the Calendar port over the Google Calendar API v3."""
 
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Self
 from urllib.parse import quote
@@ -8,7 +8,7 @@ from urllib.parse import quote
 from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
 
-from todoist_gcal_sync.domain import Event, EventChanges, SyncTokenExpired
+from todoist_gcal_sync.domain import DeletedEvent, Event, EventChanges, SyncTokenExpired
 from todoist_gcal_sync.http import ApiError, RequestsTransport, Transport
 
 API = "https://www.googleapis.com/calendar/v3"
@@ -30,6 +30,7 @@ class GoogleCalendarAdapter:
 
     def list_changes(self, sync_token: str | None) -> EventChanges | SyncTokenExpired:
         events: list[Event] = []
+        deleted: list[DeletedEvent] = []
         page_token: str | None = None
         while True:
             params = {"maxResults": "2500"}
@@ -43,10 +44,14 @@ class GoogleCalendarAdapter:
             if response.status != 200:
                 raise ApiError("GET", self._events_url, response)
             page = response.body
-            events.extend(_event(item) for item in page.get("items", []) if _representable(item))
+            for item in page.get("items", []):
+                if item.get("status") == "cancelled":
+                    deleted.append(_deleted_event(item))
+                else:
+                    events.append(_event(item))
             page_token = page.get("nextPageToken")
             if page_token is None:
-                return EventChanges(events=events, sync_token=page["nextSyncToken"])
+                return EventChanges(events=events, deleted=deleted, sync_token=page["nextSyncToken"])
 
     def insert_event(self, event: Event) -> Event:
         response = self._transport.request("POST", self._events_url, json=_resource(event))
@@ -54,32 +59,69 @@ class GoogleCalendarAdapter:
             raise ApiError("POST", self._events_url, response)
         return _event(response.body)
 
+    def patch_event(self, event: Event) -> Event:
+        assert event.id is not None
+        url = self._event_url(event.id)
+        response = self._transport.request("PATCH", url, json=_resource(event, clear_other_form=True))
+        if response.status != 200:
+            raise ApiError("PATCH", url, response)
+        return _event(response.body)
 
-def _resource(event: Event) -> dict[str, Any]:
+    def delete_event(self, event_id: str) -> None:
+        url = self._event_url(event_id)
+        response = self._transport.request("DELETE", url)
+        # 410 Gone (deleted earlier) and 404 both mean it's already gone,
+        # e.g. when retrying a cycle that failed after the delete.
+        if response.status not in (204, 404, 410):
+            raise ApiError("DELETE", url, response)
+
+    def _event_url(self, event_id: str) -> str:
+        return f"{self._events_url}/{quote(event_id, safe='')}"
+
+
+def _resource(event: Event, clear_other_form: bool = False) -> dict[str, Any]:
+    """The event as an API resource. With `clear_other_form`, the unused one
+    of `date`/`dateTime` is sent as null, so a patch can switch an event
+    between all-day and timed."""
     resource: dict[str, Any] = {
         "summary": event.summary,
-        "start": {"dateTime": event.start.isoformat()},
-        "end": {"dateTime": event.end.isoformat()},
+        "start": _when(event.start, clear_other_form),
+        "end": _when(event.end, clear_other_form),
     }
     if event.todoist_id is not None:
         resource["extendedProperties"] = {"private": {"todoistId": event.todoist_id}}
     return resource
 
 
-def _representable(resource: Any) -> bool:
-    """Whether the domain has a way to express this event yet.
+def _when(value: datetime | date, clear_other_form: bool) -> dict[str, str | None]:
+    if isinstance(value, datetime):
+        when: dict[str, str | None] = {"dateTime": value.isoformat()}
+        other = "date"
+    else:
+        when = {"date": value.isoformat()}
+        other = "dateTime"
+    if clear_other_form:
+        when[other] = None
+    return when
 
-    Deleted events (`status: cancelled`, which carry little more than an id)
-    and all-day events are left out until the rules that need them arrive.
-    """
-    return resource.get("status") != "cancelled" and "dateTime" in resource["start"]
+
+def _deleted_event(resource: Any) -> DeletedEvent:
+    """A cancelled event. Google may send little more than its id."""
+    updated = resource.get("updated")
+    return DeletedEvent(id=resource["id"], deleted_at=None if updated is None else datetime.fromisoformat(updated))
+
+
+def _parse_when(when: Any) -> datetime | date:
+    if "dateTime" in when:
+        return datetime.fromisoformat(when["dateTime"])
+    return date.fromisoformat(when["date"])
 
 
 def _event(resource: Any) -> Event:
     return Event(
         summary=resource.get("summary", ""),
-        start=datetime.fromisoformat(resource["start"]["dateTime"]),
-        end=datetime.fromisoformat(resource["end"]["dateTime"]),
+        start=_parse_when(resource["start"]),
+        end=_parse_when(resource["end"]),
         todoist_id=resource.get("extendedProperties", {}).get("private", {}).get("todoistId"),
         id=resource["id"],
         etag=resource["etag"],

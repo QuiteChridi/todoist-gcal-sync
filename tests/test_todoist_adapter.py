@@ -1,14 +1,15 @@
 import json
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from fake_transport import FakeTransport, fixture
+from fake_transport import FakeTransport, Request, fixture
 from todoist_gcal_sync.domain import Task
-from todoist_gcal_sync.http import ApiError
-from todoist_gcal_sync.todoist_api import TodoistAdapter
+from todoist_gcal_sync.http import ApiError, Response
+from todoist_gcal_sync.todoist_api import CommandRejected, TodoistAdapter
 
 
 def test_incremental_sync_sends_the_token_and_returns_the_next_one() -> None:
@@ -70,12 +71,27 @@ def test_due_time_with_fixed_time_zone_is_read_as_utc() -> None:
     assert task.due_datetime == datetime(2026, 10, 18, 7, 0, tzinfo=UTC)
 
 
-def test_date_only_task_has_no_due_time() -> None:
+def test_date_only_task_has_a_due_date_and_no_due_time() -> None:
     [task, *_] = TodoistAdapter(answering("todoist/sync_01_after_add.json"), timezone="UTC").fetch_changes(None).tasks
 
     assert task.id == "task-complete"
     assert task.content == "probe: complete me"
+    assert task.due_date == date(2026, 10, 18)
     assert task.due_datetime is None
+    assert not task.is_deleted
+
+
+def test_timed_task_has_no_due_date() -> None:
+    task = fetch_one(item(due={"date": "2026-10-18T09:00:00", "timezone": None, "is_recurring": False}))
+
+    assert task.due_date is None
+
+
+def test_task_whose_date_was_removed_has_neither() -> None:
+    [task] = TodoistAdapter(answering("todoist/sync_04_after_remove_date.json"), timezone="UTC").fetch_changes("t").tasks
+
+    assert task.id == "task-undate"
+    assert (task.due_date, task.due_datetime) == (None, None)
 
 
 def test_duration_and_updated_at_are_translated() -> None:
@@ -97,10 +113,11 @@ def test_duration_in_days_is_converted_to_minutes() -> None:
     assert task.duration_minutes == 2 * 24 * 60
 
 
-def test_deleted_task_tombstone_comes_back_without_a_due_date() -> None:
+def test_deleted_task_comes_back_as_a_tombstone() -> None:
     [task] = TodoistAdapter(answering("todoist/sync_03_after_delete.json"), timezone="UTC").fetch_changes("t").tasks
 
     assert task.id == "task-delete"
+    assert task.is_deleted
     assert task.due_datetime is None
     assert task.updated_at is None
 
@@ -131,3 +148,36 @@ def test_error_response_raises_api_error() -> None:
 
     with pytest.raises(ApiError, match="401"):
         TodoistAdapter(transport, timezone="UTC").fetch_changes(None)
+
+
+def sync_status(status: Any) -> Callable[[Request], Response]:
+    """Answer a commands request with `status` for every command it sent."""
+
+    def answer(request: Request) -> Response:
+        assert request.data is not None
+        uuids = [c["uuid"] for c in json.loads(request.data["commands"])]
+        return Response(200, {"sync_status": dict.fromkeys(uuids, status), "temp_id_mapping": {}, "sync_token": "s"})
+
+    return answer
+
+
+def test_remove_due_date_sends_an_item_update_clearing_the_due_date() -> None:
+    transport = FakeTransport()
+    transport.answer(sync_status("ok"))
+
+    TodoistAdapter(transport, timezone="UTC").remove_due_date("t1")
+
+    [request] = transport.requests
+    assert (request.method, request.url) == ("POST", "https://api.todoist.com/api/v1/sync")
+    assert request.data is not None
+    [command] = json.loads(request.data["commands"])
+    assert command["type"] == "item_update"
+    assert command["args"] == {"id": "t1", "due": None}
+
+
+def test_rejected_command_raises() -> None:
+    transport = FakeTransport()
+    transport.answer(sync_status({"error": "Item not found", "error_code": 22, "http_code": 404}))
+
+    with pytest.raises(CommandRejected, match="Item not found"):
+        TodoistAdapter(transport, timezone="UTC").remove_due_date("t1")

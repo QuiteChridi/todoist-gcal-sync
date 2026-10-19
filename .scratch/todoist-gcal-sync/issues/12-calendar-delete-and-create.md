@@ -6,7 +6,11 @@
 
 **Status:** ready-for-agent
 
-- [ ] Event deleted → task kept, due date removed, mapping cleared
+- [x] Event deleted → task kept, due date removed, mapping cleared (done in ticket 06)
 - [ ] New timed event → Inbox task with title, datetime and duration; new all-day event → Inbox task with a date only
 - [ ] The created event gets `todoistId` and later cycles treat it as a normal mapped event, with no duplicate task
 - [ ] Adapter coverage for `item_add`
+
+## Comments
+
+**2026-10-19 (agent):** Event deletion was done in ticket 06 at the user's request, including latest-change-wins against a task edit in the same cycle. See ticket 06's comments. What's left here is creating tasks from new events and `item_add`.

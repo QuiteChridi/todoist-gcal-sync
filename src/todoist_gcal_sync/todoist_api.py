@@ -1,7 +1,8 @@
 """The Todoist adapter: the Todoist port over the Todoist API v1."""
 
 import json
-from datetime import datetime
+import uuid
+from datetime import date, datetime
 from typing import Any, Self
 from zoneinfo import ZoneInfo
 
@@ -11,6 +12,13 @@ from todoist_gcal_sync.domain import Task, TaskChanges
 from todoist_gcal_sync.http import ApiError, RequestsTransport, Transport
 
 API = "https://api.todoist.com/api/v1"
+
+
+class CommandRejected(Exception):
+    """Todoist accepted the request but refused a command in it."""
+
+    def __init__(self, command_type: str, status: Any) -> None:
+        super().__init__(f"{command_type} was rejected: {status!r}")
 
 
 class TodoistAdapter:
@@ -35,6 +43,22 @@ class TodoistAdapter:
             sync_token=body["sync_token"],
         )
 
+    def remove_due_date(self, task_id: str) -> None:
+        self._commands([{"type": "item_update", "args": {"id": task_id, "due": None}}])
+
+    def _commands(self, commands: list[dict[str, Any]]) -> None:
+        """Send sync commands; raise `CommandRejected` if any of them fails."""
+        commands = [{**command, "uuid": str(uuid.uuid4())} for command in commands]
+        url = f"{API}/sync"
+        response = self._transport.request("POST", url, data={"commands": json.dumps(commands)})
+        if response.status != 200:
+            raise ApiError("POST", url, response)
+        statuses = response.body["sync_status"]
+        for command in commands:
+            status = statuses.get(command["uuid"])
+            if status != "ok":
+                raise CommandRejected(command["type"], status)
+
     def _zone(self) -> ZoneInfo:
         if self._zone_info is None:
             body = self._sync("*", ["user"])
@@ -55,8 +79,10 @@ def _task(item: Any, zone: ZoneInfo) -> Task:
         id=item["id"],
         content=item["content"],
         due_datetime=_due_datetime(item["due"], zone),
+        due_date=_due_date(item["due"]),
         duration_minutes=_duration_minutes(item["duration"]),
         updated_at=_timestamp(item["updated_at"]),
+        is_deleted=item["is_deleted"],
     )
 
 
@@ -70,6 +96,13 @@ def _due_datetime(due: Any, zone: ZoneInfo) -> datetime | None:
         return None
     parsed = datetime.fromisoformat(due["date"])
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=zone)
+
+
+def _due_date(due: Any) -> date | None:
+    """The due date of a date-only task, or None for no date or a time."""
+    if due is None or "T" in due["date"]:
+        return None
+    return date.fromisoformat(due["date"])
 
 
 def _duration_minutes(duration: Any) -> int | None:

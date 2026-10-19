@@ -10,10 +10,16 @@ class TodoistPort(Protocol):
         """Tasks changed since `sync_token`, or every task when it is None."""
         ...
 
+    def remove_due_date(self, task_id: str) -> None:
+        """Make the task undated; the task itself is kept."""
+        ...
+
 
 class CalendarPort(Protocol):
     def list_changes(self, sync_token: str | None) -> EventChanges | SyncTokenExpired:
         """Events changed since `sync_token`, or every event when it is None.
+
+        Deleted events are only reported for a given token.
 
         Returns `SyncTokenExpired` when the calendar rejects a given token.
         """
@@ -21,4 +27,13 @@ class CalendarPort(Protocol):
 
     def insert_event(self, event: Event) -> Event:
         """Insert `event` and return it as stored, with id, etag and updated set."""
+        ...
+
+    def patch_event(self, event: Event) -> Event:
+        """Overwrite the stored event `event.id` with `event`'s fields and
+        return it as stored."""
+        ...
+
+    def delete_event(self, event_id: str) -> None:
+        """Delete the event. An event that is already gone counts as deleted."""
         ...

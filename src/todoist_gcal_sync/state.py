@@ -4,7 +4,7 @@ last-synced snapshot of each task and each event."""
 import json
 import sqlite3
 from dataclasses import asdict
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal, Self
 
 from todoist_gcal_sync.domain import Event, Task
@@ -51,9 +51,14 @@ class StateStore:
                 [("todoist", todoist), ("calendar", calendar)],
             )
 
-    def event_id_for_task(self, task_id: str) -> str | None:
-        row = self._conn.execute("SELECT event_id FROM mappings WHERE task_id = ?", (task_id,)).fetchone()
-        return None if row is None else row[0]
+    def synced_event(self, task_id: str) -> Event | None:
+        """The task's event as it was last written, or None if it has none."""
+        row = self._conn.execute(
+            "SELECT s.snapshot FROM mappings m JOIN event_snapshots s ON s.event_id = m.event_id"
+            " WHERE m.task_id = ?",
+            (task_id,),
+        ).fetchone()
+        return None if row is None else _event_from_json(row[0])
 
     def record_synced(self, task: Task, event: Event) -> None:
         """Store the mapping and both snapshots after a confirmed write."""
@@ -72,11 +77,34 @@ class StateStore:
                 (event.id, _to_json(event)),
             )
 
+    def task_for_event(self, event_id: str) -> str | None:
+        row = self._conn.execute("SELECT task_id FROM mappings WHERE event_id = ?", (event_id,)).fetchone()
+        return None if row is None else row[0]
+
+    def forget_task(self, task_id: str) -> None:
+        """Drop the mapping and both snapshots after the task's event was deleted."""
+        with self._conn:
+            row = self._conn.execute("SELECT event_id FROM mappings WHERE task_id = ?", (task_id,)).fetchone()
+            self._conn.execute("DELETE FROM mappings WHERE task_id = ?", (task_id,))
+            self._conn.execute("DELETE FROM task_snapshots WHERE task_id = ?", (task_id,))
+            if row is not None:
+                self._conn.execute("DELETE FROM event_snapshots WHERE event_id = ?", (row[0],))
+
 
 def _to_json(snapshot: Task | Event) -> str:
     def encode(value: Any) -> Any:
-        if isinstance(value, datetime):
+        if isinstance(value, date):  # datetimes too
             return value.isoformat()
         raise TypeError(f"cannot store {type(value).__name__} in a snapshot")
 
     return json.dumps(asdict(snapshot), default=encode, sort_keys=True)
+
+
+def _event_from_json(snapshot: str) -> Event:
+    fields = json.loads(snapshot)
+    for key in ("start", "end"):
+        value: str = fields[key]
+        fields[key] = datetime.fromisoformat(value) if "T" in value else date.fromisoformat(value)
+    if fields["updated"] is not None:
+        fields["updated"] = datetime.fromisoformat(fields["updated"])
+    return Event(**fields)
