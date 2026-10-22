@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from todoist_gcal_sync.domain import Project, Task, TaskChanges
+from todoist_gcal_sync.domain import Project, RecurringCompletion, Task, TaskChanges
 from todoist_gcal_sync.http import ApiError, RequestsTransport, Transport
 
 API = "https://api.todoist.com/api/v1"
@@ -57,6 +57,27 @@ class TodoistAdapter:
             cursor = response.body.get("next_cursor")
             if cursor is None:
                 return tasks
+            params = {**params, "cursor": cursor}
+
+    def recurring_completions(self, since: datetime) -> list[RecurringCompletion]:
+        zone = self._zone()
+        url = f"{API}/activities"
+        params = {"object_type": "item", "event_type": "completed", "limit": "100"}
+        completions: list[RecurringCompletion] = []
+        while True:
+            response = self._transport.request("GET", url, params=params)
+            if response.status != 200:
+                raise ApiError("GET", url, response)
+            for activity in response.body["results"]:
+                # Newest first, so everything after this is older still.
+                completed_at = datetime.fromisoformat(activity["event_date"])
+                if completed_at < since:
+                    return completions
+                if activity["extra_data"].get("is_recurring"):
+                    completions.append(_recurring_completion(activity, completed_at, zone))
+            cursor = response.body.get("next_cursor")
+            if cursor is None:
+                return completions
             params = {**params, "cursor": cursor}
 
     def projects(self) -> list[Project]:
@@ -120,8 +141,21 @@ def _task(item: Any, zone: ZoneInfo) -> Task:
         updated_at=_timestamp(item["updated_at"]),
         checked=item["checked"],
         completed_at=_timestamp(item["completed_at"]),
+        is_recurring=bool(item["due"] and item["due"].get("is_recurring")),
+        completed_count=item.get("completed_count", 0),
         is_deleted=item["is_deleted"],
     )
+
+
+def _recurring_completion(activity: Any, completed_at: datetime, zone: ZoneInfo) -> RecurringCompletion:
+    """The completed occurrence: a timed one is the exact instant (sent in
+    UTC), a date-only one is the date in the account's time zone."""
+    extra = activity["extra_data"]
+    if extra["has_time"]:
+        due = datetime.fromisoformat(extra["completed_due_date"])
+        return RecurringCompletion(activity["object_id"], completed_at, due_datetime=due)
+    local = datetime.fromisoformat(extra["completed_due_date_local"])
+    return RecurringCompletion(activity["object_id"], completed_at, due_date=local.date())
 
 
 def _due_datetime(due: Any, zone: ZoneInfo) -> datetime | None:

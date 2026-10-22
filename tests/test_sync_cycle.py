@@ -905,3 +905,165 @@ def test_a_task_reopened_between_the_two_reads_of_a_full_read_stays_open(world: 
 
     [event] = world.calendar.events()
     assert event.summary == "Write report"
+
+
+def _by_day(world: World) -> list[tuple[object, str, str | None]]:
+    return sorted(
+        ((e.start, e.summary, e.color_id) for e in world.calendar.events()),
+        key=lambda row: str(row[0]),
+    )
+
+
+def test_a_recurring_task_shows_only_its_next_occurrence(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.start == TOMORROW_9
+
+
+def test_completing_an_occurrence_leaves_a_green_history_copy_and_moves_the_live_event(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+
+    world.todoist.complete_task("t1")
+    world.cycle()
+
+    assert _by_day(world) == [
+        (TOMORROW_9, "✓ Water plants", "10"),
+        (TOMORROW_9 + timedelta(days=1), "Water plants", None),
+    ]
+
+
+def test_date_only_recurring_tasks_leave_history_copies_too(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_date=date(2026, 10, 18), repeat_days=1)
+    world.cycle()
+
+    world.todoist.complete_task("t1")
+    world.cycle()
+
+    assert _by_day(world) == [
+        (date(2026, 10, 18), "✓ Water plants", "10"),
+        (date(2026, 10, 19), "Water plants", None),
+    ]
+
+
+def test_a_completion_is_detected_without_the_activity_log(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+    world.todoist.activity_log_lags = True
+
+    world.todoist.complete_task("t1")
+    world.cycle()
+
+    assert _by_day(world) == [
+        (TOMORROW_9, "✓ Water plants", "10"),
+        (TOMORROW_9 + timedelta(days=1), "Water plants", None),
+    ]
+
+
+def test_both_signals_of_one_completion_leave_a_single_history_copy(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+    world.todoist.complete_task("t1")
+    world.cycle()
+    world.calendar.writes.clear()
+
+    world.cycle()
+    world.cycle()
+
+    assert len(world.calendar.events()) == 2
+    assert world.calendar.writes == []
+
+
+def test_a_failed_cycle_retried_leaves_a_single_history_copy(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+    world.todoist.complete_task("t1")
+    world.calendar.failing_patch_tasks.add("t1")
+    with pytest.raises(CalendarUnavailable):
+        world.cycle()
+    world.calendar.failing_patch_tasks.clear()
+
+    world.cycle()
+
+    assert _by_day(world) == [
+        (TOMORROW_9, "✓ Water plants", "10"),
+        (TOMORROW_9 + timedelta(days=1), "Water plants", None),
+    ]
+
+
+def test_two_occurrences_completed_between_cycles_leave_two_history_copies(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+
+    world.todoist.complete_task("t1")
+    world.todoist.complete_task("t1")
+    world.cycle()
+
+    assert _by_day(world) == [
+        (TOMORROW_9, "✓ Water plants", "10"),
+        (TOMORROW_9 + timedelta(days=1), "✓ Water plants", "10"),
+        (TOMORROW_9 + timedelta(days=2), "Water plants", None),
+    ]
+
+
+def test_rescheduling_a_recurring_task_leaves_no_history_copy(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+
+    world.todoist.update_task("t1", due_datetime=TOMORROW_9 + timedelta(days=3))
+    world.cycle()
+
+    assert _by_day(world) == [(TOMORROW_9 + timedelta(days=3), "Water plants", None)]
+
+
+def test_history_copies_are_marked_apart_from_the_live_event(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+    world.todoist.complete_task("t1")
+    world.cycle()
+
+    marked = {e.start: e.history_copy for e in world.calendar.events()}
+
+    assert marked == {TOMORROW_9: True, TOMORROW_9 + timedelta(days=1): False}
+
+
+def test_edits_to_a_history_copy_are_ignored(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+    world.todoist.complete_task("t1")
+    world.cycle()
+    copy = next(e for e in world.calendar.events() if e.history_copy)
+    tasks_before = world.todoist.tasks()
+    world.calendar.writes.clear()
+
+    world.calendar.user_edits_event(copy.id or "", color_id=None, summary="Something else")
+    world.cycle()
+
+    assert world.todoist.tasks() == tasks_before
+    assert world.calendar.writes == []
+
+
+def test_a_completion_older_than_the_history_window_leaves_no_history_copy(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+    world.todoist.complete_task("t1")
+
+    world.now += timedelta(days=40)
+    world.cycle()
+
+    assert _by_day(world) == [(TOMORROW_9 + timedelta(days=1), "Water plants", None)]
+
+
+def test_a_recurring_task_completed_for_good_turns_green_like_any_task(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+
+    world.todoist.complete_task("t1")
+    world.todoist.update_task("t1", checked=True, completed_at=world.todoist.now)
+    world.cycle()
+
+    live = [e for e in world.calendar.events() if not e.history_copy]
+    assert [(e.summary, e.color_id) for e in live] == [("✓ Water plants", "10")]

@@ -8,7 +8,7 @@ own writes back on the next listing.
 """
 
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from todoist_gcal_sync.domain import (
@@ -16,6 +16,7 @@ from todoist_gcal_sync.domain import (
     Event,
     EventChanges,
     Project,
+    RecurringCompletion,
     SyncTokenExpired,
     Task,
     TaskChanges,
@@ -32,6 +33,10 @@ class FakeTodoist:
         self._tasks: dict[str, Task] = {}
         self._changed_at: dict[str, int] = {}
         self._projects: dict[str, Project] = {INBOX: Project(INBOX, "Inbox")}
+        self._repeat_days: dict[str, int] = {}
+        self._completions: list[RecurringCompletion] = []
+        self.activity_log_lags = False
+        """Whether the activity log leaves out completions, as if it lagged."""
 
     # -- what the user does in Todoist --
 
@@ -49,6 +54,7 @@ class FakeTodoist:
         project_id: str = INBOX,
         labels: tuple[str, ...] = (),
         parent_id: str | None = None,
+        repeat_days: int | None = None,
     ) -> Task:
         task = Task(
             id=id,
@@ -61,7 +67,10 @@ class FakeTodoist:
             labels=labels,
             parent_id=parent_id,
             updated_at=self.now,
+            is_recurring=repeat_days is not None,
         )
+        if repeat_days is not None:
+            self._repeat_days[id] = repeat_days
         self._store(task)
         return task
 
@@ -72,7 +81,22 @@ class FakeTodoist:
         return task
 
     def complete_task(self, id: str) -> Task:
-        """Complete a task. Like the real API, it keeps its due date."""
+        """Complete a task. Like the real API, it keeps its due date. An
+        occurrence of a recurring task stays unchecked, and its due date
+        advances, while its completion count rises and the activity log
+        records the occurrence."""
+        task = self._tasks[id]
+        if task.is_recurring:
+            step = timedelta(days=self._repeat_days[id])
+            self._completions.append(
+                RecurringCompletion(id, self.now, due_datetime=task.due_datetime, due_date=task.due_date)
+            )
+            return self.update_task(
+                id,
+                due_datetime=None if task.due_datetime is None else task.due_datetime + step,
+                due_date=None if task.due_date is None else task.due_date + step,
+                completed_count=task.completed_count + 1,
+            )
         return self.update_task(id, checked=True, completed_at=self.now)
 
     def reopen_task(self, id: str) -> Task:
@@ -102,6 +126,11 @@ class FakeTodoist:
             for t in self._tasks.values()
             if t.checked and t.completed_at is not None and since <= t.completed_at <= until
         ]
+
+    def recurring_completions(self, since: datetime) -> list[RecurringCompletion]:
+        if self.activity_log_lags:
+            return []
+        return [c for c in self._completions if c.completed_at >= since]
 
     def projects(self) -> list[Project]:
         return list(self._projects.values())
@@ -136,6 +165,8 @@ class FakeCalendar:
         self.writes: list[tuple[str, object]] = []
         self.failing_tasks: set[str] = set()
         """Todoist ids whose event writes fail, as if the API errored."""
+        self.failing_patch_tasks: set[str] = set()
+        """Todoist ids whose event patches fail, while inserts still work."""
         self._token_epoch = 0
         """Tokens from an earlier epoch are rejected, like Google's 410 Gone."""
 
@@ -182,7 +213,7 @@ class FakeCalendar:
 
     def patch_event(self, event: Event) -> Event:
         assert event.id in self._events, f"no event {event.id}"
-        if event.todoist_id in self.failing_tasks:
+        if event.todoist_id in self.failing_tasks | self.failing_patch_tasks:
             raise CalendarUnavailable(f"patch failed for task {event.todoist_id}")
         self.writes.append(("patch", event))
         return self._store(event)

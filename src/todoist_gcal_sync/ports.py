@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Protocol
 
-from todoist_gcal_sync.domain import Event, EventChanges, Project, SyncTokenExpired, Task, TaskChanges
+from todoist_gcal_sync.domain import Event, EventChanges, Project, RecurringCompletion, SyncTokenExpired, Task, TaskChanges
 
 
 class TodoistPort(Protocol):
@@ -14,6 +14,11 @@ class TodoistPort(Protocol):
     def completed_tasks(self, since: datetime, until: datetime) -> list[Task]:
         """Tasks completed between `since` and `until`. Occurrences of
         recurring tasks that were completed are not listed."""
+        ...
+
+    def recurring_completions(self, since: datetime) -> list[RecurringCompletion]:
+        """Occurrences of recurring tasks completed since `since`, from the
+        activity log."""
         ...
 
     def projects(self) -> list[Project]:

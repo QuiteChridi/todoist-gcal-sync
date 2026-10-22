@@ -370,3 +370,39 @@ def test_patching_to_no_color_clears_the_stored_color() -> None:
     [request] = transport.requests
     assert request.json is not None
     assert request.json["colorId"] is None
+
+
+def test_history_copy_is_marked_in_the_private_properties_and_read_back() -> None:
+    transport = FakeTransport()
+    transport.respond(
+        google_event(extendedProperties={"private": {"todoistId": "t1", "historyCopy": "true"}})
+    )
+
+    stored = GoogleCalendarAdapter(transport, CALENDAR_ID).insert_event(
+        Event(
+            summary="✓ Write report",
+            start=date(2026, 10, 18),
+            end=date(2026, 10, 19),
+            todoist_id="t1",
+            history_copy=True,
+        )
+    )
+
+    [request] = transport.requests
+    assert request.json is not None
+    assert request.json["extendedProperties"] == {"private": {"todoistId": "t1", "historyCopy": "true"}}
+    assert stored.history_copy
+
+
+def test_live_event_carries_no_history_copy_mark() -> None:
+    transport = FakeTransport()
+    transport.respond(google_event())
+
+    stored = GoogleCalendarAdapter(transport, CALENDAR_ID).insert_event(
+        Event(summary="Write report", start=date(2026, 10, 18), end=date(2026, 10, 19), todoist_id="t1")
+    )
+
+    [request] = transport.requests
+    assert request.json is not None
+    assert request.json["extendedProperties"] == {"private": {"todoistId": "t1"}}
+    assert not stored.history_copy

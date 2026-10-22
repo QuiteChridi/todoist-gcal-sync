@@ -25,6 +25,10 @@ class Task:
     checked: bool = False
     """Completed. A recurring task stays unchecked when an occurrence is completed."""
     completed_at: datetime | None = None
+    is_recurring: bool = False
+    completed_count: int = 0
+    """How often the task was completed. Completing an occurrence of a
+    recurring task raises it, though the task stays unchecked."""
     is_deleted: bool = False
     """A deleted task is reported as a tombstone: its other fields are blanked
     out and mean nothing."""
@@ -37,6 +41,19 @@ class Project:
     id: str
     name: str
     parent_id: str | None = None
+
+
+@dataclass(frozen=True)
+class RecurringCompletion:
+    """An occurrence of a recurring task that was completed, from Todoist's
+    activity log. The occurrence's date is the one the task had when it was
+    completed, not the next one."""
+
+    task_id: str
+    completed_at: datetime
+    due_datetime: datetime | None = None
+    due_date: date | None = None
+    """Like on a task, exactly one of the two is set."""
 
 
 @dataclass(frozen=True)
@@ -58,6 +75,8 @@ class Event:
     color_id: str | None = None
     """The calendar's color id; None is the calendar's own color."""
     todoist_id: str | None = None
+    history_copy: bool = False
+    """Marks a history copy, so it can be told apart from the live event."""
     id: str | None = None
     etag: str | None = None
     updated: datetime | None = None

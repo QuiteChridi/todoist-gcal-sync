@@ -94,7 +94,10 @@ def _resource(event: Event, clear_other_form: bool = False) -> dict[str, Any]:
     if event.color_id is not None or clear_other_form:
         resource["colorId"] = event.color_id
     if event.todoist_id is not None:
-        resource["extendedProperties"] = {"private": {"todoistId": event.todoist_id}}
+        private = {"todoistId": event.todoist_id}
+        if event.history_copy:
+            private["historyCopy"] = "true"
+        resource["extendedProperties"] = {"private": private}
     return resource
 
 
@@ -122,6 +125,10 @@ def _parse_when(when: Any) -> datetime | date:
     return date.fromisoformat(when["date"])
 
 
+def _private(resource: Any) -> dict[str, str]:
+    return resource.get("extendedProperties", {}).get("private", {})
+
+
 def _event(resource: Any) -> Event:
     return Event(
         summary=resource.get("summary", ""),
@@ -131,7 +138,8 @@ def _event(resource: Any) -> Event:
         description=resource.get("description", ""),
         default_reminders=resource.get("reminders", {}).get("useDefault", True),
         color_id=resource.get("colorId"),
-        todoist_id=resource.get("extendedProperties", {}).get("private", {}).get("todoistId"),
+        todoist_id=_private(resource).get("todoistId"),
+        history_copy=_private(resource).get("historyCopy") == "true",
         id=resource["id"],
         etag=resource["etag"],
         updated=datetime.fromisoformat(resource["updated"]),

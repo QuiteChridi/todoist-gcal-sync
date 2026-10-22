@@ -288,3 +288,104 @@ def test_failing_completed_tasks_request_is_an_error() -> None:
         TodoistAdapter(transport, timezone="UTC").completed_tasks(
             datetime(2026, 10, 1, tzinfo=UTC), datetime(2026, 10, 22, tzinfo=UTC)
         )
+
+
+def test_recurring_flag_and_completion_count_are_read_from_the_task() -> None:
+    [task] = TodoistAdapter(
+        answering("todoist/sync_05_after_recurring_complete.json"), timezone="UTC"
+    ).fetch_changes("t").tasks
+
+    assert (task.is_recurring, task.completed_count, task.checked) == (True, 1, False)
+
+
+def test_a_task_with_a_one_off_date_is_not_recurring() -> None:
+    task = fetch_one(item(due={"date": "2026-10-18", "is_recurring": False}))
+
+    assert (task.is_recurring, task.completed_count) == (False, 0)
+
+
+def test_recurring_completions_are_read_from_the_activity_log() -> None:
+    transport = answering("todoist/activities.json")
+    transport.respond({"results": [], "next_cursor": None})
+
+    [completion] = TodoistAdapter(transport, timezone="UTC").recurring_completions(
+        datetime(2026, 10, 1, tzinfo=UTC)
+    )
+
+    first = transport.requests[0]
+    assert (first.method, first.url) == ("GET", "https://api.todoist.com/api/v1/activities")
+    assert first.params is not None
+    assert (first.params["object_type"], first.params["event_type"]) == ("item", "completed")
+    assert completion.task_id == "task-recurring"
+    assert completion.due_date == date(2026, 10, 17)
+    assert completion.due_datetime is None
+    assert completion.completed_at == datetime(2026, 10, 17, 10, 17, 16, 171519, tzinfo=UTC)
+
+
+def test_a_timed_recurring_completion_carries_the_instant_of_the_occurrence() -> None:
+    transport = FakeTransport()
+    transport.respond(
+        {
+            "results": [
+                {
+                    "event_date": "2026-10-17T10:00:00.000000Z",
+                    "event_type": "completed",
+                    "object_id": "t1",
+                    "extra_data": {
+                        "is_recurring": True,
+                        "has_time": True,
+                        "completed_due_date": "2026-10-17T07:00:00.000000Z",
+                        "completed_due_date_local": "2026-10-17T09:00:00",
+                    },
+                }
+            ],
+            "next_cursor": None,
+        }
+    )
+
+    [completion] = TodoistAdapter(transport, timezone="Europe/Vienna").recurring_completions(
+        datetime(2026, 10, 1, tzinfo=UTC)
+    )
+
+    assert completion.due_datetime == datetime(2026, 10, 17, 7, 0, tzinfo=UTC)
+    assert completion.due_date is None
+
+
+def test_the_activity_log_is_read_page_by_page_until_it_is_older_than_asked_for() -> None:
+    def completed(task_id: str, at: str) -> dict[str, Any]:
+        return {
+            "event_date": at,
+            "event_type": "completed",
+            "object_id": task_id,
+            "extra_data": {
+                "is_recurring": True,
+                "has_time": False,
+                "completed_due_date_local": "2026-10-17T23:59:59",
+            },
+        }
+
+    transport = FakeTransport()
+    transport.respond({"results": [completed("t1", "2026-10-17T10:00:00Z")], "next_cursor": "c1"})
+    transport.respond(
+        {
+            "results": [completed("t2", "2026-10-16T10:00:00Z"), completed("t3", "2026-09-01T10:00:00Z")],
+            "next_cursor": "c2",
+        }
+    )
+
+    completions = TodoistAdapter(transport, timezone="UTC").recurring_completions(
+        datetime(2026, 10, 10, tzinfo=UTC)
+    )
+
+    assert [c.task_id for c in completions] == ["t1", "t2"]
+    assert len(transport.requests) == 2
+    assert transport.requests[1].params is not None
+    assert transport.requests[1].params["cursor"] == "c1"
+
+
+def test_failing_activity_request_is_an_error() -> None:
+    transport = FakeTransport()
+    transport.respond({"error": "bad"}, status=400)
+
+    with pytest.raises(ApiError):
+        TodoistAdapter(transport, timezone="UTC").recurring_completions(datetime(2026, 10, 1, tzinfo=UTC))

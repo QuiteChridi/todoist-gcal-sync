@@ -13,7 +13,15 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from todoist_gcal_sync.config import Config
-from todoist_gcal_sync.domain import DeletedEvent, Event, EventChanges, Project, SyncTokenExpired, Task
+from todoist_gcal_sync.domain import (
+    DeletedEvent,
+    Event,
+    EventChanges,
+    Project,
+    RecurringCompletion,
+    SyncTokenExpired,
+    Task,
+)
 from todoist_gcal_sync.event_content import (
     Names,
     event_for,
@@ -27,6 +35,7 @@ from todoist_gcal_sync.state import StateStore
 from todoist_gcal_sync.writes import (
     DeleteEventForTask,
     InsertEventForTask,
+    InsertHistoryCopy,
     Intent,
     KeepDateAfterEventDeleted,
     PatchEventForTask,
@@ -82,12 +91,14 @@ def run_cycle(
         assert not isinstance(event_changes, SyncTokenExpired)
 
     sync_items = _join(task_changes.tasks, event_changes, store, listing_complete=False)
+    completions = _recurring_completions(todoist, task_changes.tasks, store, now)
     projects = todoist.projects() if any(not task.is_deleted for task in task_changes.tasks) else []
     context = Context(
         now=now,
         config=config,
         names=_names(todoist, task_changes.tasks, projects),
         excluded_projects=excluded_project_ids(config, projects) if projects else frozenset(),
+        completions=completions,
     )
     writes = writes_for(config, todoist, calendar, store)
     for sync_item in sync_items:
@@ -117,6 +128,8 @@ class SyncItem:
     event: Event | DeletedEvent | None
     event_snapshot: Event | None
     """None when the task has no mapped event."""
+    history_occurrences: frozenset[str] = frozenset()
+    """The occurrences that already have a history copy."""
 
 
 @dataclass(frozen=True)
@@ -127,6 +140,9 @@ class Context:
     config: Config
     names: Names
     excluded_projects: frozenset[str]
+    completions: dict[str, list[RecurringCompletion]]
+    """The completed occurrences of the cycle's recurring tasks that completed
+    one, by task id, from the activity log."""
 
 
 def _newest(open_tasks: list[Task], completed: list[Task]) -> list[Task]:
@@ -140,6 +156,38 @@ def _newest(open_tasks: list[Task], completed: list[Task]) -> list[Task]:
         ):
             by_id[task.id] = task
     return list(by_id.values())
+
+
+def _completed_an_occurrence(task: Task, snapshot: Task | None) -> bool:
+    """Whether the recurring task completed an occurrence since its snapshot.
+    Todoist then advances the due date but leaves the task unchecked, so
+    only the completion count tells it apart from a reschedule."""
+    return (
+        snapshot is not None
+        and not task.is_deleted
+        and task.is_recurring
+        and not task.checked
+        and task.completed_count > snapshot.completed_count
+    )
+
+
+def _recurring_completions(
+    todoist: TodoistPort, tasks: list[Task], store: StateStore, now: datetime
+) -> dict[str, list[RecurringCompletion]]:
+    """The activity log's completed occurrences of the tasks that completed
+    one. Asks Todoist only when such a task changed."""
+    since: dict[str, datetime] = {}
+    for task in tasks:
+        snapshot = store.synced_task(task.id)
+        if snapshot is not None and _completed_an_occurrence(task, snapshot):
+            since[task.id] = snapshot.updated_at or now
+    if not since:
+        return {}
+    completions: dict[str, list[RecurringCompletion]] = {}
+    for completion in todoist.recurring_completions(min(since.values())):
+        if completion.task_id in since and completion.completed_at >= since[completion.task_id]:
+            completions.setdefault(completion.task_id, []).append(completion)
+    return completions
 
 
 def _names(todoist: TodoistPort, tasks: list[Task], projects: list[Project]) -> Names:
@@ -187,6 +235,7 @@ def _join(
             task_snapshot=store.synced_task(task_id),
             event=changed_events.get(task_id),
             event_snapshot=store.synced_event(task_id),
+            history_occurrences=frozenset(store.history_occurrences(task_id)),
         )
         # Event-side changes first, as the old deletion pass ran first. Only
         # the order of writes within a failed cycle depends on it.
@@ -222,7 +271,51 @@ def _reconcile(sync_item: SyncItem, context: Context) -> list[Intent]:
         if only_generated_edited(event, snapshot):
             return [PatchEventForTask(sync_item.task_snapshot, snapshot)]
         return []
-    return _follow_task(task, snapshot, context, event)
+    return [
+        *_history_copies(sync_item, task, context),
+        *_follow_task(task, snapshot, context, event),
+    ]
+
+
+def _history_copies(sync_item: SyncItem, task: Task, context: Context) -> list[Intent]:
+    """A history copy for each occurrence of the recurring task that was
+    completed and has none yet, so no signal leaves a duplicate.
+
+    The activity log names the completed occurrences. If it doesn't have the
+    completion (yet), the occurrence is the due date the task had at its last
+    sync."""
+    snapshot = sync_item.task_snapshot
+    if snapshot is None or not _completed_an_occurrence(task, snapshot) or not _wants_event(task, context):
+        return []
+    completions = context.completions.get(task.id)
+    if not completions:
+        completions = [
+            RecurringCompletion(
+                task.id,
+                completed_at=task.updated_at or context.now,
+                due_datetime=snapshot.due_datetime,
+                due_date=snapshot.due_date,
+            )
+        ]
+    cutoff = context.now - timedelta(days=context.config.history_window_days)
+    known = set(sync_item.history_occurrences)
+    intents: list[Intent] = []
+    for completion in sorted(completions, key=lambda c: c.completed_at):
+        if completion.completed_at < cutoff:
+            continue
+        done = replace(
+            task,
+            due_datetime=completion.due_datetime,
+            due_date=completion.due_date,
+            checked=True,
+            completed_at=completion.completed_at,
+        )
+        copy = replace(event_for(done, context.config, context.names), history_copy=True)
+        occurrence = copy.start.isoformat()
+        if occurrence not in known:
+            known.add(occurrence)
+            intents.append(InsertHistoryCopy(task.id, occurrence, copy))
+    return intents
 
 
 def _completed_before_history_window(sync_item: SyncItem, context: Context) -> bool:
@@ -238,6 +331,16 @@ def _completed_before_history_window(sync_item: SyncItem, context: Context) -> b
     return task is not None and task.checked and task.completed_at is not None and task.completed_at < cutoff
 
 
+def _wants_event(task: Task, context: Context) -> bool:
+    """Whether the task is dated and in scope, so it has an event."""
+    # Check `is_deleted` first: a tombstone's other fields are blanked out.
+    return not (
+        task.is_deleted
+        or (task.due_datetime is None and task.due_date is None)
+        or not in_scope(task, context.config, context.excluded_projects)
+    )
+
+
 def _follow_task(
     task: Task, event_snapshot: Event | None, context: Context, listed: Event | None = None
 ) -> list[Intent]:
@@ -246,12 +349,7 @@ def _follow_task(
     `event_snapshot` is the task's event as last written, or None if it has
     none. `listed` is the event as the calendar lists it, if it changed.
     """
-    # Check `is_deleted` first: a tombstone's other fields are blanked out.
-    if (
-        task.is_deleted
-        or (task.due_datetime is None and task.due_date is None)
-        or not in_scope(task, context.config, context.excluded_projects)
-    ):
+    if not _wants_event(task, context):
         return [] if event_snapshot is None else [DeleteEventForTask(task.id, event_snapshot)]
     event = event_for(task, context.config, context.names)
     if event_snapshot is None:

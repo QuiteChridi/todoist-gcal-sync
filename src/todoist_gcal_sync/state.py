@@ -30,6 +30,13 @@ CREATE TABLE IF NOT EXISTS event_snapshots (
     event_id TEXT PRIMARY KEY,
     snapshot TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS history_copies (
+    event_id   TEXT PRIMARY KEY,
+    task_id    TEXT NOT NULL,
+    occurrence TEXT NOT NULL,
+    snapshot   TEXT NOT NULL,
+    UNIQUE (task_id, occurrence)
+);
 """
 
 
@@ -83,6 +90,22 @@ class StateStore:
             self._conn.execute(
                 "INSERT OR REPLACE INTO event_snapshots (event_id, snapshot) VALUES (?, ?)",
                 (event.id, snapshot.dumps(event)),
+            )
+
+    def history_occurrences(self, task_id: str) -> set[str]:
+        """The occurrences of the task that already have a history copy,
+        each named by the start of its copy."""
+        rows = self._conn.execute("SELECT occurrence FROM history_copies WHERE task_id = ?", (task_id,))
+        return {row[0] for row in rows}
+
+    def record_history_copy(self, task_id: str, occurrence: str, event: Event) -> None:
+        """Store a history copy after its insert was confirmed. A history copy
+        belongs to its task but outlives the task's live event."""
+        assert event.id is not None
+        with self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO history_copies (event_id, task_id, occurrence, snapshot) VALUES (?, ?, ?, ?)",
+                (event.id, task_id, occurrence, snapshot.dumps(event)),
             )
 
     def synced_task(self, task_id: str) -> Task | None:

@@ -35,3 +35,35 @@ def test_snapshots_come_back_as_they_were_recorded() -> None:
     assert synced_all_day == all_day_event
     assert synced_all_day is not None and type(synced_all_day.start) is date
 
+
+
+def test_history_copies_are_stored_with_their_task_and_occurrence() -> None:
+    store = StateStore.open(":memory:")
+    copy = Event(
+        summary="✓ Water plants",
+        start=date(2026, 10, 18),
+        end=date(2026, 10, 19),
+        todoist_id="t1",
+        history_copy=True,
+        id="evt9",
+    )
+
+    store.record_history_copy("t1", "2026-10-18", copy)
+
+    assert store.history_occurrences("t1") == {"2026-10-18"}
+    assert store.history_occurrences("t2") == set()
+
+
+def test_history_copies_outlive_the_tasks_live_event() -> None:
+    store = StateStore.open(":memory:")
+    task = Task("t1", "Water plants", due_date=date(2026, 10, 19))
+    store.record_synced(task, Event(summary="Water plants", start=date(2026, 10, 19), end=date(2026, 10, 20), id="evt1"))
+    store.record_history_copy(
+        "t1",
+        "2026-10-18",
+        Event(summary="✓ Water plants", start=date(2026, 10, 18), end=date(2026, 10, 19), history_copy=True, id="evt2"),
+    )
+
+    store.forget_task("t1")
+
+    assert store.history_occurrences("t1") == {"2026-10-18"}

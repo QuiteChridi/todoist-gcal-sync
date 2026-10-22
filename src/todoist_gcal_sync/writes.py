@@ -50,6 +50,22 @@ class PatchEventForTask:
 
 
 @dataclass(frozen=True)
+class InsertHistoryCopy:
+    """An occurrence of a recurring task was completed; `occurrence` names it
+    by the start of its copy."""
+
+    task_id: str
+    occurrence: str
+    event: Event
+
+    def describe(self) -> str:
+        return f"insert history copy {self.event.summary!r} at {self.event.start} for task {self.task_id}"
+
+    def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        store.record_history_copy(self.task_id, self.occurrence, calendar.insert_event(self.event))
+
+
+@dataclass(frozen=True)
 class DeleteEventForTask:
     """The task was deleted or lost its date."""
 
@@ -97,7 +113,7 @@ class KeepDateAfterEventDeleted:
 
 
 type Intent = (
-    InsertEventForTask | PatchEventForTask | DeleteEventForTask | RemoveDueDateForDeletedEvent | KeepDateAfterEventDeleted
+    InsertEventForTask | InsertHistoryCopy | PatchEventForTask | DeleteEventForTask | RemoveDueDateForDeletedEvent | KeepDateAfterEventDeleted
 )
 
 
