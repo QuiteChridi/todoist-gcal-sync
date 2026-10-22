@@ -77,9 +77,14 @@ class StateStore:
                 (event.id, _to_json(event)),
             )
 
-    def task_for_event(self, event_id: str) -> str | None:
-        row = self._conn.execute("SELECT task_id FROM mappings WHERE event_id = ?", (event_id,)).fetchone()
-        return None if row is None else row[0]
+    def synced_task(self, task_id: str) -> Task | None:
+        """The task as it was when its event was last written, or None."""
+        row = self._conn.execute("SELECT snapshot FROM task_snapshots WHERE task_id = ?", (task_id,)).fetchone()
+        return None if row is None else _task_from_json(row[0])
+
+    def mappings(self) -> dict[str, str]:
+        """Every mapping, as task id → event id."""
+        return dict(self._conn.execute("SELECT task_id, event_id FROM mappings").fetchall())
 
     def forget_task(self, task_id: str) -> None:
         """Drop the mapping and both snapshots after the task's event was deleted."""
@@ -98,6 +103,18 @@ def _to_json(snapshot: Task | Event) -> str:
         raise TypeError(f"cannot store {type(value).__name__} in a snapshot")
 
     return json.dumps(asdict(snapshot), default=encode, sort_keys=True)
+
+
+def _task_from_json(snapshot: str) -> Task:
+    fields = json.loads(snapshot)
+    for key in ("due_datetime", "updated_at"):
+        if fields[key] is not None:
+            fields[key] = datetime.fromisoformat(fields[key])
+    # Snapshots written before ticket 06 have no `due_date` or `is_deleted`;
+    # the missing fields take their defaults.
+    if fields.get("due_date") is not None:
+        fields["due_date"] = date.fromisoformat(fields["due_date"])
+    return Task(**fields)
 
 
 def _event_from_json(snapshot: str) -> Event:

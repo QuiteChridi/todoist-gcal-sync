@@ -4,15 +4,15 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `run_cycle` reads both sides, joins the changes into sync items, reconciles each one, and applies its outcome
-- [ ] A sync item carries, for each side, an optional change and an optional snapshot. A missing change means "unchanged this cycle", not "doesn't exist". Non-existence is explicit: a task tombstone (`is_deleted`) or an event deletion.
-- [ ] Every store read happens in the join, before any decision. Reconciliation never reads the store and never calls a port.
-- [ ] Reconciliation returns an outcome per sync item (e.g. insert, patch or delete the event; remove the due date; forget the mapping). A small applier in `engine.py` performs it right after the sync item is decided, and keeps today's dry-run branches. 06b replaces it.
-- [ ] The `undated` and `events_gone` sets and the `event_gone` flag are gone. The "later change wins" rule for a deleted event (today `engine.py:77-82`) is decided inside the reconciliation.
-- [ ] The join takes a "this listing was complete" fact. After a complete calendar listing, a mapped event that is missing counts as deleted. It only needs to be expressible here; ticket 15 builds on it.
-- [ ] Every existing test in `tests/test_sync_cycle.py` passes unchanged. No new tests, and no direct tests of the join or the reconciliation.
+- [x] `run_cycle` reads both sides, joins the changes into sync items, reconciles each one, and applies its outcome
+- [x] A sync item carries, for each side, an optional change and an optional snapshot. A missing change means "unchanged this cycle", not "doesn't exist". Non-existence is explicit: a task tombstone (`is_deleted`) or an event deletion.
+- [x] Every store read happens in the join, before any decision. Reconciliation never reads the store and never calls a port.
+- [x] Reconciliation returns an outcome per sync item (e.g. insert, patch or delete the event; remove the due date; forget the mapping). A small applier in `engine.py` performs it right after the sync item is decided, and keeps today's dry-run branches. 06b replaces it.
+- [x] The `undated` and `events_gone` sets and the `event_gone` flag are gone. The "later change wins" rule for a deleted event (today `engine.py:77-82`) is decided inside the reconciliation.
+- [x] The join takes a "this listing was complete" fact. After a complete calendar listing, a mapped event that is missing counts as deleted. It only needs to be expressible here; ticket 15 builds on it.
+- [x] Every existing test in `tests/test_sync_cycle.py` passes unchanged. No new tests, and no direct tests of the join or the reconciliation.
 
 ## Decisions
 
