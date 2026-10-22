@@ -11,7 +11,17 @@ from dataclasses import replace
 from datetime import date, datetime
 from typing import Any
 
-from todoist_gcal_sync.domain import DeletedEvent, Event, EventChanges, SyncTokenExpired, Task, TaskChanges
+from todoist_gcal_sync.domain import (
+    DeletedEvent,
+    Event,
+    EventChanges,
+    Project,
+    SyncTokenExpired,
+    Task,
+    TaskChanges,
+)
+
+INBOX = "inbox"
 
 
 class FakeTodoist:
@@ -21,8 +31,12 @@ class FakeTodoist:
         self._version = 0
         self._tasks: dict[str, Task] = {}
         self._changed_at: dict[str, int] = {}
+        self._projects: dict[str, Project] = {INBOX: Project(INBOX, "Inbox")}
 
     # -- what the user does in Todoist --
+
+    def add_project(self, id: str, name: str) -> None:
+        self._projects[id] = Project(id, name)
 
     def add_task(
         self,
@@ -31,6 +45,10 @@ class FakeTodoist:
         due_datetime: datetime | None = None,
         due_date: date | None = None,
         duration_minutes: int | None = None,
+        description: str = "",
+        project_id: str = INBOX,
+        labels: tuple[str, ...] = (),
+        parent_id: str | None = None,
     ) -> Task:
         task = Task(
             id=id,
@@ -38,6 +56,10 @@ class FakeTodoist:
             due_datetime=due_datetime,
             due_date=due_date,
             duration_minutes=duration_minutes,
+            description=description,
+            project_id=project_id,
+            labels=labels,
+            parent_id=parent_id,
             updated_at=self.now,
         )
         self._store(task)
@@ -63,6 +85,13 @@ class FakeTodoist:
         since = -1 if sync_token is None else int(sync_token)
         changed = [t for t in self._tasks.values() if self._changed_at[t.id] > since]
         return TaskChanges(tasks=changed, sync_token=str(self._version))
+
+    def projects(self) -> list[Project]:
+        return list(self._projects.values())
+
+    def task_titles(self, task_ids: list[str]) -> dict[str, str]:
+        tasks = {t.id: t for t in self.tasks()}
+        return {id: tasks[id].content for id in task_ids if id in tasks}
 
     def remove_due_date(self, task_id: str) -> None:
         self.update_task(task_id, due_datetime=None, due_date=None)
@@ -95,6 +124,10 @@ class FakeCalendar:
 
     def events(self) -> list[Event]:
         return list(self._events.values())
+
+    def user_edits_event(self, event_id: str, **changes: Any) -> None:
+        """Change fields of an event in the calendar UI, e.g. `description`."""
+        self._store(replace(self._events[event_id], **changes))
 
     def user_deletes_event(self, event_id: str) -> None:
         """Delete an event in the calendar UI."""

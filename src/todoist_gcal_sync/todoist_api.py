@@ -4,11 +4,12 @@ import json
 import uuid
 from datetime import date, datetime
 from typing import Any, Self
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import requests
 
-from todoist_gcal_sync.domain import Task, TaskChanges
+from todoist_gcal_sync.domain import Project, Task, TaskChanges
 from todoist_gcal_sync.http import ApiError, RequestsTransport, Transport
 
 API = "https://api.todoist.com/api/v1"
@@ -42,6 +43,22 @@ class TodoistAdapter:
             tasks=[_task(item, zone) for item in body["items"]],
             sync_token=body["sync_token"],
         )
+
+    def projects(self) -> list[Project]:
+        body = self._sync("*", ["projects"])
+        return [Project(p["id"], p["name"]) for p in body["projects"] if not p["is_deleted"]]
+
+    def task_titles(self, task_ids: list[str]) -> dict[str, str]:
+        titles: dict[str, str] = {}
+        for task_id in task_ids:
+            url = f"{API}/tasks/{quote(task_id, safe='')}"
+            response = self._transport.request("GET", url)
+            if response.status == 404:
+                continue
+            if response.status != 200:
+                raise ApiError("GET", url, response)
+            titles[task_id] = response.body["content"]
+        return titles
 
     def remove_due_date(self, task_id: str) -> None:
         self._commands([{"type": "item_update", "args": {"id": task_id, "due": None}}])
@@ -81,6 +98,10 @@ def _task(item: Any, zone: ZoneInfo) -> Task:
         due_datetime=_due_datetime(item["due"], zone),
         due_date=_due_date(item["due"]),
         duration_minutes=_duration_minutes(item["duration"]),
+        description=item["description"],
+        project_id=item["project_id"],
+        labels=tuple(item["labels"]),
+        parent_id=item["parent_id"],
         updated_at=_timestamp(item["updated_at"]),
         is_deleted=item["is_deleted"],
     )

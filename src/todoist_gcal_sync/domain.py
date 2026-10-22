@@ -17,10 +17,22 @@ class Task:
     due_datetime: datetime | None = None
     due_date: date | None = None
     duration_minutes: int | None = None
+    description: str = ""
+    project_id: str | None = None
+    labels: tuple[str, ...] = ()
+    parent_id: str | None = None
     updated_at: datetime | None = None
     is_deleted: bool = False
     """A deleted task is reported as a tombstone: its other fields are blanked
     out and mean nothing."""
+
+
+@dataclass(frozen=True)
+class Project:
+    """A Todoist project, which a task names by id."""
+
+    id: str
+    name: str
 
 
 @dataclass(frozen=True)
@@ -35,6 +47,10 @@ class Event:
     summary: str
     start: datetime | date
     end: datetime | date
+    description: str = ""
+    default_reminders: bool = True
+    """Whether the calendar's default notifications apply. The sync turns
+    them off and sets none of its own."""
     todoist_id: str | None = None
     id: str | None = None
     etag: str | None = None

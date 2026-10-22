@@ -2,12 +2,21 @@
 
 from typing import Protocol
 
-from todoist_gcal_sync.domain import Event, EventChanges, SyncTokenExpired, TaskChanges
+from todoist_gcal_sync.domain import Event, EventChanges, Project, SyncTokenExpired, TaskChanges
 
 
 class TodoistPort(Protocol):
     def fetch_changes(self, sync_token: str | None) -> TaskChanges:
         """Tasks changed since `sync_token`, or every task when it is None."""
+        ...
+
+    def projects(self) -> list[Project]:
+        """Every project."""
+        ...
+
+    def task_titles(self, task_ids: list[str]) -> dict[str, str]:
+        """The titles of the given open tasks, by id; tasks that are gone
+        are left out."""
         ...
 
     def remove_due_date(self, task_id: str) -> None:

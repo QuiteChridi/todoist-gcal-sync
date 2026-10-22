@@ -87,6 +87,8 @@ def _resource(event: Event, clear_other_form: bool = False) -> dict[str, Any]:
         "summary": event.summary,
         "start": _when(event.start, clear_other_form),
         "end": _when(event.end, clear_other_form),
+        "description": event.description,
+        "reminders": {"useDefault": True} if event.default_reminders else {"useDefault": False, "overrides": []},
     }
     if event.todoist_id is not None:
         resource["extendedProperties"] = {"private": {"todoistId": event.todoist_id}}
@@ -122,6 +124,9 @@ def _event(resource: Any) -> Event:
         summary=resource.get("summary", ""),
         start=_parse_when(resource["start"]),
         end=_parse_when(resource["end"]),
+        # Google leaves out an empty description.
+        description=resource.get("description", ""),
+        default_reminders=resource.get("reminders", {}).get("useDefault", True),
         todoist_id=resource.get("extendedProperties", {}).get("private", {}).get("todoistId"),
         id=resource["id"],
         etag=resource["etag"],

@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from fake_transport import FakeTransport, Request, fixture
-from todoist_gcal_sync.domain import Task
+from todoist_gcal_sync.domain import Project, Task
 from todoist_gcal_sync.http import ApiError, Response
 from todoist_gcal_sync.todoist_api import CommandRejected, TodoistAdapter
 
@@ -34,6 +34,10 @@ def item(**fields: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
         "id": "t1",
         "content": "Write report",
+        "description": "",
+        "project_id": "inbox",
+        "labels": [],
+        "parent_id": None,
         "due": None,
         "duration": None,
         "is_deleted": False,
@@ -181,3 +185,50 @@ def test_rejected_command_raises() -> None:
 
     with pytest.raises(CommandRejected, match="Item not found"):
         TodoistAdapter(transport, timezone="UTC").remove_due_date("t1")
+
+
+def test_description_project_labels_and_parent_are_translated() -> None:
+    task = fetch_one(
+        item(description="Use the Q3 numbers.", project_id="work", labels=["urgent", "email"], parent_id="t0")
+    )
+
+    assert task.description == "Use the Q3 numbers."
+    assert task.project_id == "work"
+    assert task.labels == ("urgent", "email")
+    assert task.parent_id == "t0"
+
+
+def test_projects_are_read_in_full() -> None:
+    transport = FakeTransport()
+    transport.respond(
+        {
+            "full_sync": True,
+            "projects": [
+                {"id": "inbox", "name": "Inbox", "inbox_project": True, "parent_id": None, "is_deleted": False},
+                {"id": "work", "name": "Work", "parent_id": None, "is_deleted": False},
+            ],
+            "sync_token": "p",
+        }
+    )
+
+    projects = TodoistAdapter(transport, timezone="UTC").projects()
+
+    [request] = transport.requests
+    assert request.data is not None
+    assert request.data["sync_token"] == "*"
+    assert json.loads(request.data["resource_types"]) == ["projects"]
+    assert projects == [Project("inbox", "Inbox"), Project("work", "Work")]
+
+
+def test_task_titles_are_fetched_one_by_one_and_tasks_that_are_gone_left_out() -> None:
+    transport = FakeTransport()
+    transport.respond(item(id="t0", content="Plan Q4"))
+    transport.respond({"error": "Task not found"}, status=404)
+
+    titles = TodoistAdapter(transport, timezone="UTC").task_titles(["t0", "gone"])
+
+    assert [(r.method, r.url) for r in transport.requests] == [
+        ("GET", "https://api.todoist.com/api/v1/tasks/t0"),
+        ("GET", "https://api.todoist.com/api/v1/tasks/gone"),
+    ]
+    assert titles == {"t0": "Plan Q4"}

@@ -14,3 +14,7 @@ Changing what is in scope must also reach tasks that haven't changed since. Incr
 - [ ] Task with `@nocal` → no event; adding `@nocal` → event deleted; removing it → event created
 - [ ] Moving a task into an excluded project → event deleted; moving it out → event created
 - [ ] Changing the exclude list or label, or upgrading to rules that sync more tasks → the next cycle reads all of Todoist once; existing tasks entering or leaving scope get their events created or deleted, with no writes for the others
+
+## Comments
+
+**2026-10-22 (agent, from ticket 07):** 07 changed what events contain (description, no reminders), but only events whose task changes get the new content. Have the fingerprint include a version of the event-content rules, so 07's change triggers one full read too. Then every existing event is patched once.

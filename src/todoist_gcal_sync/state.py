@@ -3,10 +3,9 @@ last-synced snapshot of each task and each event."""
 
 import json
 import sqlite3
-from dataclasses import asdict
-from datetime import date, datetime
 from typing import Any, Literal, Self
 
+from todoist_gcal_sync import snapshot
 from todoist_gcal_sync.domain import Event, Task
 
 Side = Literal["todoist", "calendar"]
@@ -29,12 +28,18 @@ CREATE TABLE IF NOT EXISTS event_snapshots (
     snapshot TEXT NOT NULL
 );
 """
+_VERSION = 1
+"""1: snapshot dates are tagged as date or datetime (ticket 07)."""
 
 
 class StateStore:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
         self._conn.executescript(_SCHEMA)
+        if self._conn.execute("PRAGMA user_version").fetchone()[0] < _VERSION:
+            with self._conn:
+                _tag_legacy_dates(self._conn)
+                self._conn.execute(f"PRAGMA user_version = {_VERSION}")
 
     @classmethod
     def open(cls, path: str) -> Self:
@@ -58,7 +63,7 @@ class StateStore:
             " WHERE m.task_id = ?",
             (task_id,),
         ).fetchone()
-        return None if row is None else _event_from_json(row[0])
+        return None if row is None else snapshot.event_from(row[0])
 
     def record_synced(self, task: Task, event: Event) -> None:
         """Store the mapping and both snapshots after a confirmed write."""
@@ -70,17 +75,17 @@ class StateStore:
             )
             self._conn.execute(
                 "INSERT OR REPLACE INTO task_snapshots (task_id, snapshot) VALUES (?, ?)",
-                (task.id, _to_json(task)),
+                (task.id, snapshot.dumps(task)),
             )
             self._conn.execute(
                 "INSERT OR REPLACE INTO event_snapshots (event_id, snapshot) VALUES (?, ?)",
-                (event.id, _to_json(event)),
+                (event.id, snapshot.dumps(event)),
             )
 
     def synced_task(self, task_id: str) -> Task | None:
         """The task as it was when its event was last written, or None."""
         row = self._conn.execute("SELECT snapshot FROM task_snapshots WHERE task_id = ?", (task_id,)).fetchone()
-        return None if row is None else _task_from_json(row[0])
+        return None if row is None else snapshot.task_from(row[0])
 
     def mappings(self) -> dict[str, str]:
         """Every mapping, as task id → event id."""
@@ -96,32 +101,23 @@ class StateStore:
                 self._conn.execute("DELETE FROM event_snapshots WHERE event_id = ?", (row[0],))
 
 
-def _to_json(snapshot: Task | Event) -> str:
-    def encode(value: Any) -> Any:
-        if isinstance(value, date):  # datetimes too
-            return value.isoformat()
-        raise TypeError(f"cannot store {type(value).__name__} in a snapshot")
+def _tag_legacy_dates(conn: sqlite3.Connection) -> None:
+    """Rewrite snapshots saved before ticket 07, whose dates and datetimes
+    are bare ISO strings, into the tagged form. The old format is known:
+    `isoformat()` puts a "T" in every datetime and in no date."""
 
-    return json.dumps(asdict(snapshot), default=encode, sort_keys=True)
+    def tag(value: str | None) -> Any:
+        if value is None:
+            return None
+        return {"datetime": value} if "T" in value else {"date": value}
 
-
-def _task_from_json(snapshot: str) -> Task:
-    fields = json.loads(snapshot)
-    for key in ("due_datetime", "updated_at"):
-        if fields[key] is not None:
-            fields[key] = datetime.fromisoformat(fields[key])
-    # Snapshots written before ticket 06 have no `due_date` or `is_deleted`;
-    # the missing fields take their defaults.
-    if fields.get("due_date") is not None:
-        fields["due_date"] = date.fromisoformat(fields["due_date"])
-    return Task(**fields)
-
-
-def _event_from_json(snapshot: str) -> Event:
-    fields = json.loads(snapshot)
-    for key in ("start", "end"):
-        value: str = fields[key]
-        fields[key] = datetime.fromisoformat(value) if "T" in value else date.fromisoformat(value)
-    if fields["updated"] is not None:
-        fields["updated"] = datetime.fromisoformat(fields["updated"])
-    return Event(**fields)
+    for table, key in (("task_snapshots", "task_id"), ("event_snapshots", "event_id")):
+        for row_key, text in conn.execute(f"SELECT {key}, snapshot FROM {table}").fetchall():
+            fields = json.loads(text)
+            # Fixed on purpose: these are the date fields that existed then.
+            for name in ("due_datetime", "due_date", "updated_at", "start", "end", "updated"):
+                if name in fields:
+                    fields[name] = tag(fields[name])
+            conn.execute(
+                f"UPDATE {table} SET snapshot = ? WHERE {key} = ?", (json.dumps(fields, sort_keys=True), row_key)
+            )

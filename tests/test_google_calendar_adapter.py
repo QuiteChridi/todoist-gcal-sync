@@ -58,6 +58,8 @@ def test_insert_sends_the_event_and_returns_it_as_stored() -> None:
         "summary": "Write report",
         "start": {"dateTime": "2026-10-18T07:00:00+00:00"},
         "end": {"dateTime": "2026-10-18T07:30:00+00:00"},
+        "description": "",
+        "reminders": {"useDefault": True},
         "extendedProperties": {"private": {"todoistId": "t1"}},
     }
     assert stored == Event(
@@ -233,6 +235,8 @@ def test_patch_sends_the_fields_to_the_event_and_returns_it_as_stored() -> None:
         "summary": "Write final report",
         "start": {"dateTime": "2026-10-18T07:00:00+00:00", "date": None},
         "end": {"dateTime": "2026-10-18T07:30:00+00:00", "date": None},
+        "description": "",
+        "reminders": {"useDefault": True},
         "extendedProperties": {"private": {"todoistId": "t1"}},
     }
     assert stored.summary == "Write final report"
@@ -287,3 +291,40 @@ def test_delete_error_raises() -> None:
 
     with pytest.raises(ApiError, match="403"):
         GoogleCalendarAdapter(transport, CALENDAR_ID).delete_event("evt1")
+
+
+def test_description_and_no_reminders_are_sent_and_read_back() -> None:
+    transport = FakeTransport()
+    # Google leaves out an empty `overrides` list.
+    transport.respond(google_event(description="Project: Inbox", reminders={"useDefault": False}))
+
+    stored = GoogleCalendarAdapter(transport, CALENDAR_ID).insert_event(
+        Event(
+            summary="Write report",
+            start=date(2026, 10, 18),
+            end=date(2026, 10, 19),
+            description="Project: Inbox",
+            default_reminders=False,
+        )
+    )
+
+    [request] = transport.requests
+    assert request.json is not None
+    assert request.json["description"] == "Project: Inbox"
+    assert request.json["reminders"] == {"useDefault": False, "overrides": []}
+    assert stored.description == "Project: Inbox"
+    assert not stored.default_reminders
+
+
+def test_event_without_description_or_reminders_is_translated() -> None:
+    transport = FakeTransport()
+    bare = google_event()
+    del bare["reminders"]
+    transport.respond(events_page([bare], nextSyncToken="s"))
+
+    changes = GoogleCalendarAdapter(transport, CALENDAR_ID).list_changes("tok")
+
+    assert isinstance(changes, EventChanges)
+    [event] = changes.events
+    assert event.description == ""
+    assert event.default_reminders

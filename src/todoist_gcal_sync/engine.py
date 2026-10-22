@@ -8,10 +8,17 @@ never write and never know whether the cycle is a dry run.
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 
 from todoist_gcal_sync.config import Config
 from todoist_gcal_sync.domain import DeletedEvent, Event, EventChanges, SyncTokenExpired, Task
+from todoist_gcal_sync.event_content import (
+    Names,
+    event_for,
+    generated_edited,
+    needs_patch,
+    only_generated_edited,
+)
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.state import StateStore
 from todoist_gcal_sync.writes import (
@@ -43,7 +50,7 @@ def run_cycle(
         assert not isinstance(event_changes, SyncTokenExpired)
 
     sync_items = _join(task_changes.tasks, event_changes, store, listing_complete=False)
-    context = Context(now=clock(), config=config)
+    context = Context(now=clock(), config=config, names=_names(todoist, task_changes.tasks))
     writes = writes_for(config, todoist, calendar, store)
     for sync_item in sync_items:
         for intent in _reconcile(sync_item, context):
@@ -76,6 +83,20 @@ class Context:
 
     now: datetime
     config: Config
+    names: Names
+
+
+def _names(todoist: TodoistPort, tasks: list[Task]) -> Names:
+    """The project names, and the titles of the changed tasks and their
+    parents. Only asks Todoist when a task changed."""
+    open_tasks = [task for task in tasks if not task.is_deleted]
+    if not open_tasks:
+        return Names()
+    titles = {task.id: task.content for task in open_tasks}
+    parents = sorted({task.parent_id for task in open_tasks if task.parent_id is not None} - titles.keys())
+    if parents:
+        titles |= todoist.task_titles(parents)
+    return Names(projects={project.id: project.name for project in todoist.projects()}, tasks=titles)
 
 
 def _join(
@@ -130,52 +151,36 @@ def _reconcile(sync_item: SyncItem, context: Context) -> list[Intent]:
         if task is None or not changed_later:
             return [RemoveDueDateForDeletedEvent(sync_item.task_id, event.id)]
         # The later change wins: the task keeps its date and gets a new event.
-        return [KeepDateAfterEventDeleted(task.id, event.id), *_follow_task(task, None, context.config)]
+        return [KeepDateAfterEventDeleted(task.id, event.id), *_follow_task(task, None, context)]
+    snapshot = sync_item.event_snapshot
     if task is None:
-        # The Calendar → Todoist rules for changed events don't exist yet.
+        # A changed event reaches a sync item through its mapping, which is
+        # recorded together with both snapshots.
+        assert isinstance(event, Event)
+        assert snapshot is not None
+        assert sync_item.task_snapshot is not None
+        # Only the fields generated one way are overwritten so far; the
+        # Calendar → Todoist rules for other edits don't exist yet.
+        if only_generated_edited(event, snapshot):
+            return [PatchEventForTask(sync_item.task_snapshot, snapshot)]
         return []
-    return _follow_task(task, sync_item.event_snapshot, context.config)
+    return _follow_task(task, snapshot, context, event)
 
 
-def _follow_task(task: Task, event_snapshot: Event | None, config: Config) -> list[Intent]:
+def _follow_task(
+    task: Task, event_snapshot: Event | None, context: Context, listed: Event | None = None
+) -> list[Intent]:
     """Make the task's event match the task: insert, patch or delete it.
 
-    `event_snapshot` is the task's event as last written, or None if it has none.
+    `event_snapshot` is the task's event as last written, or None if it has
+    none. `listed` is the event as the calendar lists it, if it changed.
     """
     # Check `is_deleted` first: a tombstone's other fields are blanked out.
     if task.is_deleted or (task.due_datetime is None and task.due_date is None):
         return [] if event_snapshot is None else [DeleteEventForTask(task.id, event_snapshot)]
-    event = _event_for(task, config)
+    event = event_for(task, context.config, context.names)
     if event_snapshot is None:
         return [InsertEventForTask(task, event)]
-    if _differs(event, event_snapshot):
+    if needs_patch(event, event_snapshot) or (listed is not None and generated_edited(listed, event_snapshot)):
         return [PatchEventForTask(task, replace(event, id=event_snapshot.id))]
     return []
-
-
-def _event_for(task: Task, config: Config) -> Event:
-    if task.due_datetime is None:
-        assert task.due_date is not None
-        return Event(
-            summary=task.content,
-            start=task.due_date,
-            end=task.due_date + timedelta(days=1),
-            todoist_id=task.id,
-        )
-    duration = timedelta(minutes=task.duration_minutes or config.default_duration_minutes)
-    # In UTC, because adding to a zoned datetime adds wall-clock time (off by
-    # an hour across a daylight-saving change), and because Python never
-    # finds an ambiguous zoned time equal to a time in another zone, which
-    # would make every cycle patch the event again.
-    start = task.due_datetime.astimezone(UTC)
-    return Event(
-        summary=task.content,
-        start=start,
-        end=start + duration,
-        todoist_id=task.id,
-    )
-
-
-def _differs(wanted: Event, synced: Event) -> bool:
-    """Whether the synced event needs a patch to look like `wanted`."""
-    return (wanted.summary, wanted.start, wanted.end) != (synced.summary, synced.start, synced.end)

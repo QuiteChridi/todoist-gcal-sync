@@ -556,3 +556,97 @@ def test_dry_run_plans_every_write_kind_and_going_live_carries_out_the_plan(
     assert events["patched"].summary == "Write final report"
     assert events["kept"].summary == "Book cheap flights"
     assert events["inserted"].summary == "Water plants"
+
+
+def test_event_description_carries_the_task_context_and_a_link(world: World) -> None:
+    world.todoist.add_project("work", "Work")
+    world.todoist.add_task(
+        "t1",
+        "Write report",
+        due_date=date(2026, 10, 18),
+        description="Use the Q3 numbers.",
+        project_id="work",
+        labels=("urgent", "email"),
+    )
+
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.description == (
+        "Use the Q3 numbers.\n"
+        "\n"
+        "Project: Work\n"
+        "Labels: @urgent, @email\n"
+        "https://app.todoist.com/app/task/t1"
+    )
+
+
+def test_events_have_no_reminders(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert not event.default_reminders
+
+
+def test_subtask_event_has_the_plain_title_and_names_the_parent(world: World) -> None:
+    world.todoist.add_task("t0", "Write report")
+    world.cycle()
+    world.todoist.add_task("t1", "Draft the intro", due_date=date(2026, 10, 18), parent_id="t0")
+
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.summary == "Draft the intro"
+    assert event.description == (
+        "Project: Inbox\nParent: Write report\nhttps://app.todoist.com/app/task/t1"
+    )
+
+
+def test_changing_the_project_labels_or_parent_updates_the_description(world: World) -> None:
+    world.todoist.add_project("work", "Work")
+    world.todoist.add_task("t0", "Write report")
+    world.todoist.add_task("t1", "Draft the intro", due_date=date(2026, 10, 18))
+    world.cycle()
+    [before] = world.calendar.events()
+
+    world.todoist.update_task("t1", project_id="work", labels=("deep",), parent_id="t0")
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.id == before.id
+    assert event.description == (
+        "Project: Work\nLabels: @deep\nParent: Write report\nhttps://app.todoist.com/app/task/t1"
+    )
+
+
+def test_calendar_side_description_edit_is_overwritten_and_never_reaches_the_task(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_date=date(2026, 10, 18), description="Use the Q3 numbers.")
+    world.cycle()
+    [synced] = world.calendar.events()
+
+    world.calendar.user_edits_event(synced.id or "", description="My own notes", default_reminders=True)
+    world.cycle()
+
+    [task] = world.todoist.tasks()
+    assert task.description == "Use the Q3 numbers."
+    [event] = world.calendar.events()
+    assert event.description == synced.description
+    assert not event.default_reminders
+    world.calendar.writes.clear()
+    world.cycle()
+    assert world.calendar.writes == []
+
+
+def test_description_edit_is_overwritten_when_the_task_changed_without_touching_its_event(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_date=date(2026, 10, 18))
+    world.cycle()
+    [synced] = world.calendar.events()
+
+    world.calendar.user_edits_event(synced.id or "", description="My own notes")
+    world.todoist.update_task("t1")  # e.g. a priority change, which events don't show
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.description == synced.description
