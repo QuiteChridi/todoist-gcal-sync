@@ -102,8 +102,8 @@ class FakeTodoist:
             )
         return self.update_task(id, checked=True, completed_at=self.now)
 
-    def reopen_task(self, id: str) -> Task:
-        return self.update_task(id, checked=False, completed_at=None)
+    def reopen_task(self, task_id: str) -> None:
+        self.update_task(task_id, checked=False, completed_at=None)
 
     def delete_task(self, id: str) -> None:
         """Delete a task. Like the real API, incremental sync then reports a
@@ -169,6 +169,9 @@ class FakeTodoist:
 
     def remove_due_date(self, task_id: str) -> None:
         self.update_task(task_id, due_datetime=None, due_date=None)
+
+    def close_task(self, task_id: str) -> Task:
+        return self.complete_task(task_id)
 
     def _store(self, task: Task) -> None:
         self._version += 1

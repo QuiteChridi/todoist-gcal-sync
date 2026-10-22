@@ -87,6 +87,16 @@ class Event:
 
 
 @dataclass(frozen=True)
+class HistoryCopy:
+    """A history copy as last written: the task it belongs to, the occurrence
+    it records (named by its start), and its event."""
+
+    task_id: str
+    occurrence: str
+    event: Event
+
+
+@dataclass(frozen=True)
 class TaskChanges:
     tasks: list[Task]
     sync_token: str

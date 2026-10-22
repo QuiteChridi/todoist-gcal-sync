@@ -16,7 +16,7 @@ from todoist_gcal_sync.domain import Event, Task
 
 COMPLETED_PREFIX = "✓ "
 COMPLETED_COLOR_ID = "10"
-"""Basil, the green of completed tasks."""
+"""The completed color: Basil, the green of completed tasks."""
 
 _ASSIGNED_BY_CALENDAR = frozenset({"id", "etag", "updated"})
 _GENERATED = frozenset({"description", "default_reminders"})

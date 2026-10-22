@@ -12,6 +12,10 @@ _Avoid_: Pair, item (Todoist's own word for a task), entry
 The one event that shows a task's current state, at its current or next due date.
 _Avoid_: Main event, current event
 
+**Completed color**:
+Basil, the green that marks a completed task's event. Giving an open event this color completes the task; taking it off a completed event reopens the task.
+_Avoid_: Basil, green, done color
+
 **History copy**:
 A green ✓ event left at the old date when an occurrence of a recurring task is completed. It is a fixed record: every edit to it is overwritten.
 _Avoid_: Archive event, completed copy

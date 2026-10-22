@@ -5,7 +5,7 @@ import sqlite3
 from typing import Literal, Self
 
 from todoist_gcal_sync import snapshot
-from todoist_gcal_sync.domain import Event, Task
+from todoist_gcal_sync.domain import Event, HistoryCopy, Task
 
 Side = Literal["todoist", "calendar"]
 
@@ -107,6 +107,14 @@ class StateStore:
                 "INSERT OR REPLACE INTO history_copies (event_id, task_id, occurrence, snapshot) VALUES (?, ?, ?, ?)",
                 (event.id, task_id, occurrence, snapshot.dumps(event)),
             )
+
+    def history_copy(self, event_id: str) -> HistoryCopy | None:
+        """The history copy with this event id as last written, or None if
+        the event is not a history copy."""
+        row = self._conn.execute(
+            "SELECT task_id, occurrence, snapshot FROM history_copies WHERE event_id = ?", (event_id,)
+        ).fetchone()
+        return None if row is None else HistoryCopy(row[0], row[1], snapshot.event_from(row[2]))
 
     def synced_task(self, task_id: str) -> Task | None:
         """The task as it was when its event was last written, or None."""

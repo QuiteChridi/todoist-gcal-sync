@@ -68,6 +68,65 @@ class UpdateTaskFromEvent:
 
 
 @dataclass(frozen=True)
+class CompleteTaskFromEvent:
+    """The user gave the open task's event the completed color: the task becomes `after`
+    (the edits made to the event, if any) and is completed.
+
+    A recurring task completes an occurrence and moves on, so its event and
+    snapshots are left for the next cycle to follow, like any recurring
+    completion in Todoist. Otherwise the event becomes `wanted`."""
+
+    before: Task
+    after: Task
+    wanted: Event
+
+    def describe(self) -> str:
+        return f"complete task {self.after.id} from its event {self.wanted.id} given the completed color"
+
+    def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        if self.after != self.before:
+            todoist.edit_task(self.before, self.after)
+        closed = todoist.close_task(self.after.id)
+        if self.after.is_recurring:
+            return
+        patched = calendar.patch_event(self.wanted)
+        store.record_synced(replace(self.after, checked=closed.checked, completed_at=closed.completed_at), patched)
+
+
+@dataclass(frozen=True)
+class ReopenTaskFromEvent:
+    """The user took the completed color off the task's event: the task is
+    reopened and the event becomes `wanted`."""
+
+    task: Task
+    wanted: Event
+
+    def describe(self) -> str:
+        return f"reopen task {self.task.id} from its event {self.wanted.id} that lost the completed color"
+
+    def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        todoist.reopen_task(self.task.id)
+        patched = calendar.patch_event(self.wanted)
+        store.record_synced(replace(self.task, checked=False, completed_at=None), patched)
+
+
+@dataclass(frozen=True)
+class RestoreHistoryCopy:
+    """The user edited a history copy, which is never edited: it is patched
+    back to what was written."""
+
+    task_id: str
+    occurrence: str
+    event: Event
+
+    def describe(self) -> str:
+        return f"restore edited history copy {self.event.id} ({self.event.summary!r}) of task {self.task_id}"
+
+    def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        store.record_history_copy(self.task_id, self.occurrence, calendar.patch_event(self.event))
+
+
+@dataclass(frozen=True)
 class CreateTaskForEvent:
     """The user created an event: the Inbox task is created from it, and the
     event gets the task's id and the content generated for it."""
@@ -153,7 +212,7 @@ class KeepDateAfterEventDeleted:
 
 
 type Intent = (
-    CreateTaskForEvent | UpdateTaskFromEvent | InsertEventForTask | InsertHistoryCopy | PatchEventForTask | DeleteEventForTask | RemoveDueDateForDeletedEvent | KeepDateAfterEventDeleted
+    CreateTaskForEvent | UpdateTaskFromEvent | CompleteTaskFromEvent | ReopenTaskFromEvent | RestoreHistoryCopy | InsertEventForTask | InsertHistoryCopy | PatchEventForTask | DeleteEventForTask | RemoveDueDateForDeletedEvent | KeepDateAfterEventDeleted
 )
 
 

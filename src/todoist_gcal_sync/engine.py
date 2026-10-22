@@ -24,6 +24,8 @@ from todoist_gcal_sync.domain import (
 )
 from todoist_gcal_sync.calendar_edits import new_task_for, task_after_edit
 from todoist_gcal_sync.event_content import (
+    COMPLETED_COLOR_ID,
+    COMPLETED_PREFIX,
     Names,
     event_for,
     generated_edited,
@@ -34,6 +36,7 @@ from todoist_gcal_sync.scope import excluded_project_ids, in_scope
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.state import StateStore
 from todoist_gcal_sync.writes import (
+    CompleteTaskFromEvent,
     CreateTaskForEvent,
     DeleteEventForTask,
     InsertEventForTask,
@@ -42,6 +45,8 @@ from todoist_gcal_sync.writes import (
     KeepDateAfterEventDeleted,
     PatchEventForTask,
     RemoveDueDateForDeletedEvent,
+    ReopenTaskFromEvent,
+    RestoreHistoryCopy,
     UpdateTaskFromEvent,
     writes_for,
 )
@@ -107,6 +112,8 @@ def run_cycle(
     for event in _created_events(event_changes, store, config, now):
         task = new_task_for(event, config)
         writes.perform(CreateTaskForEvent(task, event, lambda t: event_for(t, config, Names())))
+    for intent in _edited_history_copies(event_changes, store):
+        writes.perform(intent)
     for sync_item in sync_items:
         for intent in _reconcile(sync_item, context):
             writes.perform(intent)
@@ -226,6 +233,16 @@ def _created_events(
     ]
 
 
+def _edited_history_copies(event_changes: EventChanges, store: StateStore) -> list[Intent]:
+    """History copies are never edited: restore each one the user changed."""
+    intents: list[Intent] = []
+    for event in event_changes.events:
+        copy = None if event.id is None else store.history_copy(event.id)
+        if copy is not None and needs_patch(copy.event, event):
+            intents.append(RestoreHistoryCopy(copy.task_id, copy.occurrence, copy.event))
+    return intents
+
+
 def _join(
     tasks: list[Task], event_changes: EventChanges, store: StateStore, listing_complete: bool
 ) -> list[SyncItem]:
@@ -290,8 +307,20 @@ def _reconcile(sync_item: SyncItem, context: Context) -> list[Intent]:
         assert snapshot is not None
         assert sync_item.task_snapshot is not None
         task_snapshot = sync_item.task_snapshot
-        # Completed tasks don't take edits from the calendar; their rules come later.
-        after = None if task_snapshot.checked else task_after_edit(task_snapshot, event, snapshot, context.config)
+        if task_snapshot.checked:
+            return _locked_event(task_snapshot, event, snapshot)
+        after = task_after_edit(task_snapshot, event, snapshot, context.config)
+        if event.color_id == COMPLETED_COLOR_ID:
+            target = after or task_snapshot
+            new = event_for(target, context.config, Names())
+            wanted = replace(
+                snapshot,
+                summary=f"{COMPLETED_PREFIX}{new.summary}",
+                start=new.start,
+                end=new.end,
+                color_id=COMPLETED_COLOR_ID,
+            )
+            return [CompleteTaskFromEvent(task_snapshot, target, wanted)]
         if after is None:
             if only_generated_edited(event, snapshot):
                 return [PatchEventForTask(task_snapshot, snapshot)]
@@ -308,6 +337,17 @@ def _reconcile(sync_item: SyncItem, context: Context) -> list[Intent]:
         *_history_copies(sync_item, task, context),
         *_follow_task(task, snapshot, context, event),
     ]
+
+
+def _locked_event(task_snapshot: Task, event: Event, snapshot: Event) -> list[Intent]:
+    """A completed task's event takes no edits but its color: taking the
+    completed color off reopens the task, and anything else is overwritten."""
+    if event.color_id != COMPLETED_COLOR_ID:
+        wanted = replace(snapshot, summary=snapshot.summary.removeprefix(COMPLETED_PREFIX), color_id=None)
+        return [ReopenTaskFromEvent(task_snapshot, wanted)]
+    if needs_patch(snapshot, event):
+        return [PatchEventForTask(task_snapshot, snapshot)]
+    return []
 
 
 def _history_copies(sync_item: SyncItem, task: Task, context: Context) -> list[Intent]:
@@ -387,6 +427,10 @@ def _follow_task(
     event = event_for(task, context.config, context.names)
     if event_snapshot is None:
         return [InsertEventForTask(task, event)]
-    if needs_patch(event, event_snapshot) or (listed is not None and generated_edited(listed, event_snapshot)):
+    if (
+        needs_patch(event, event_snapshot)
+        or (listed is not None and generated_edited(listed, event_snapshot))
+        or (listed is not None and task.checked and needs_patch(event_snapshot, listed))
+    ):
         return [PatchEventForTask(task, replace(event, id=event_snapshot.id))]
     return []

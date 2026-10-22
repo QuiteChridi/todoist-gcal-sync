@@ -4,11 +4,11 @@
 
 **Blocked by:** 10, 11
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Open event set to Basil → task completed, event gets the `✓ ` prefix
-- [ ] Completed event color changed away from Basil → task reopened, prefix removed
-- [ ] Completed event moved, renamed or resized → no Todoist change, event restored
-- [ ] History copy edited in any way (including color) → no Todoist change, event restored
-- [ ] Completing a recurring task's live event from the calendar → behaves like a Todoist-side recurring completion (history copy plus moved live event)
-- [ ] Adapter coverage for `item_close` and `item_uncomplete`
+- [x] Open event set to Basil → task completed, event gets the `✓ ` prefix
+- [x] Completed event color changed away from Basil → task reopened, prefix removed
+- [x] Completed event moved, renamed or resized → no Todoist change, event restored
+- [x] History copy edited in any way (including color) → no Todoist change, event restored
+- [x] Completing a recurring task's live event from the calendar → behaves like a Todoist-side recurring completion (history copy plus moved live event)
+- [x] Adapter coverage for `item_close` and `item_uncomplete`

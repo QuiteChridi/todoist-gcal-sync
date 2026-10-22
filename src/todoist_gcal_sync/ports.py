@@ -46,6 +46,16 @@ class TodoistPort(Protocol):
         """Make the task undated; the task itself is kept."""
         ...
 
+    def close_task(self, task_id: str) -> Task:
+        """Complete the task and return it as Todoist now stores it.
+        Completing a recurring task completes its current occurrence and
+        moves it to the next."""
+        ...
+
+    def reopen_task(self, task_id: str) -> None:
+        """Uncomplete the task."""
+        ...
+
 
 class CalendarPort(Protocol):
     def list_changes(self, sync_token: str | None) -> EventChanges | SyncTokenExpired:

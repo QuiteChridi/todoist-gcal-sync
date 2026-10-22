@@ -1031,20 +1031,23 @@ def test_history_copies_are_marked_apart_from_the_live_event(world: World) -> No
     assert marked == {TOMORROW_9: True, TOMORROW_9 + timedelta(days=1): False}
 
 
-def test_edits_to_a_history_copy_are_ignored(world: World) -> None:
+def test_edits_to_a_history_copy_are_ignored_and_restored(world: World) -> None:
     world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
     world.cycle()
     world.todoist.complete_task("t1")
     world.cycle()
     copy = next(e for e in world.calendar.events() if e.history_copy)
     tasks_before = world.todoist.tasks()
-    world.calendar.writes.clear()
 
-    world.calendar.user_edits_event(copy.id or "", color_id=None, summary="Something else")
+    world.calendar.user_edits_event(
+        copy.id or "", color_id=None, summary="Something else", start=TOMORROW_9 + timedelta(hours=1)
+    )
     world.cycle()
 
     assert world.todoist.tasks() == tasks_before
-    assert world.calendar.writes == []
+    restored = next(e for e in world.calendar.events() if e.id == copy.id)
+    assert (restored.summary, restored.start, restored.color_id) == (copy.summary, copy.start, "10")
+    _assert_quiet_afterwards(world)
 
 
 def test_a_completion_older_than_the_history_window_leaves_no_history_copy(world: World) -> None:
@@ -1340,3 +1343,162 @@ def test_a_new_event_older_than_the_history_window_creates_no_task(world: World)
     world.cycle()
 
     assert [t.content for t in world.todoist.tasks()] == ["Recent"]
+
+
+# -- color and locked events --
+
+
+def test_giving_an_open_event_the_completed_color_completes_the_task(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+
+    _edit_event(world, color_id="10")
+    world.cycle()
+
+    assert _only_task(world).checked
+    [event] = world.calendar.events()
+    assert (event.summary, event.color_id) == ("✓ Write report", "10")
+    _assert_quiet_afterwards(world)
+
+
+def test_the_completed_color_together_with_a_move_applies_both(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+
+    _edit_event(world, color_id="10", start=TOMORROW_9 + timedelta(hours=2), end=TOMORROW_9 + timedelta(hours=3))
+    world.cycle()
+
+    task = _only_task(world)
+    assert task.checked and task.due_datetime == TOMORROW_9 + timedelta(hours=2)
+    _assert_quiet_afterwards(world)
+
+
+def test_changing_a_completed_events_color_away_from_the_completed_color_reopens_the_task(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    world.todoist.complete_task("t1")
+    world.cycle()
+
+    _edit_event(world, color_id="11")
+    world.cycle()
+
+    assert not _only_task(world).checked
+    [event] = world.calendar.events()
+    assert (event.summary, event.color_id) == ("Write report", None)
+    _assert_quiet_afterwards(world)
+
+
+def test_removing_a_completed_events_color_reopens_the_task(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    world.todoist.complete_task("t1")
+    world.cycle()
+
+    _edit_event(world, color_id=None)
+    world.cycle()
+
+    assert not _only_task(world).checked
+
+
+def test_moving_renaming_or_resizing_a_completed_event_is_undone(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, duration_minutes=30)
+    world.cycle()
+    world.todoist.complete_task("t1")
+    world.cycle()
+    [synced] = world.calendar.events()
+    task_before = _only_task(world)
+
+    _edit_event(world, summary="Other", start=TOMORROW_9 + timedelta(hours=1), end=TOMORROW_9 + timedelta(hours=4))
+    world.cycle()
+
+    assert _only_task(world) == task_before
+    [event] = world.calendar.events()
+    assert (event.summary, event.start, event.end, event.color_id) == (
+        synced.summary,
+        synced.start,
+        synced.end,
+        "10",
+    )
+    _assert_quiet_afterwards(world)
+
+
+def test_the_completed_color_on_a_recurring_event_completes_an_occurrence(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+
+    _edit_event(world, color_id="10")
+    world.cycle()
+    world.cycle()
+
+    assert _by_day(world) == [
+        (TOMORROW_9, "✓ Water plants", "10"),
+        (TOMORROW_9 + timedelta(days=1), "Water plants", None),
+    ]
+    assert not _only_task(world).checked
+    _assert_quiet_afterwards(world)
+
+
+def test_dry_run_logs_the_planned_completion_and_changes_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    world = World(write_config(tmp_path, ""))
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    _edit_event(world, color_id="10")
+    world.config = replace(world.config, dry_run=True)
+    tasks_before = world.todoist.tasks()
+
+    with caplog.at_level(logging.INFO):
+        world.cycle()
+
+    assert world.todoist.tasks() == tasks_before
+    assert "dry run: would complete task t1" in caplog.text
+
+
+def test_the_completed_color_with_a_move_on_a_recurring_event_leaves_the_history_copy_at_the_moved_date(
+    world: World,
+) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+    moved = TOMORROW_9 + timedelta(hours=2)
+
+    _edit_event(world, color_id="10", start=moved, end=moved + timedelta(minutes=30))
+    world.cycle()
+    world.cycle()
+
+    assert _by_day(world) == [
+        (moved, "✓ Water plants", "10"),
+        (moved + timedelta(days=1), "Water plants", None),
+    ]
+    _assert_quiet_afterwards(world)
+
+
+def test_switching_a_completed_event_to_all_day_is_undone(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    world.todoist.complete_task("t1")
+    world.cycle()
+    [synced] = world.calendar.events()
+    task_before = _only_task(world)
+
+    _edit_event(world, start=TOMORROW_9.date(), end=TOMORROW_9.date() + timedelta(days=1))
+    world.cycle()
+
+    assert _only_task(world) == task_before
+    [event] = world.calendar.events()
+    assert (event.start, event.end) == (synced.start, synced.end)
+    _assert_quiet_afterwards(world)
+
+
+def test_the_snapshot_of_a_completed_task_keeps_todoists_completed_at(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    world.todoist.now = NOW + timedelta(minutes=5)
+
+    _edit_event(world, color_id="10")
+    world.now = NOW + timedelta(minutes=9)
+    world.cycle()
+
+    snapshot = world.store.synced_task("t1")
+    assert snapshot is not None
+    assert snapshot.completed_at == NOW + timedelta(minutes=5)

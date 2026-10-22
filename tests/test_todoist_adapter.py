@@ -475,3 +475,48 @@ def _item_add_answer(request: Request) -> Response:
         200,
         {"sync_status": {command["uuid"]: "ok"}, "temp_id_mapping": {command["temp_id"]: "new-id"}},
     )
+
+
+def test_close_task_sends_an_item_close_and_returns_the_task_as_stored() -> None:
+    transport = FakeTransport()
+    transport.answer(_ok_answer)
+    transport.respond(item(checked=True, completed_at="2026-10-17T10:17:14.288710Z"))
+
+    closed = TodoistAdapter(transport, timezone="Europe/Vienna").close_task("t1")
+
+    assert _first_command(transport) == {"type": "item_close", "args": {"id": "t1"}}
+    assert [(r.method, r.url) for r in transport.requests][1] == ("GET", "https://api.todoist.com/api/v1/tasks/t1")
+    assert closed.checked
+    assert closed.completed_at == datetime(2026, 10, 17, 10, 17, 14, 288710, tzinfo=UTC)
+
+
+def test_reopen_task_sends_an_item_uncomplete() -> None:
+    transport = FakeTransport()
+    transport.answer(_ok_answer)
+
+    TodoistAdapter(transport, timezone="Europe/Vienna").reopen_task("t1")
+
+    assert _first_command(transport) == {"type": "item_uncomplete", "args": {"id": "t1"}}
+
+
+def test_rejected_close_and_uncomplete_commands_raise() -> None:
+    rejection = {"error": "Item not found", "error_code": 22, "http_code": 404}
+    for call in (TodoistAdapter.close_task, TodoistAdapter.reopen_task):
+        transport = FakeTransport()
+        transport.answer(sync_status(rejection))
+
+        with pytest.raises(CommandRejected, match="Item not found"):
+            call(TodoistAdapter(transport, timezone="UTC"), "t1")
+
+
+def _ok_answer(request: Request) -> Response:
+    assert request.data is not None
+    [command] = json.loads(request.data["commands"])
+    return Response(200, {"sync_status": {command["uuid"]: "ok"}})
+
+
+def _first_command(transport: FakeTransport) -> dict[str, Any]:
+    request = transport.requests[0]
+    assert request.data is not None
+    [command] = json.loads(request.data["commands"])
+    return {k: v for k, v in command.items() if k != "uuid"}

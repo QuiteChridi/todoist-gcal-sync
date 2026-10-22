@@ -134,6 +134,17 @@ class TodoistAdapter:
     def remove_due_date(self, task_id: str) -> None:
         self._commands([{"type": "item_update", "args": {"id": task_id, "due": None}}])
 
+    def close_task(self, task_id: str) -> Task:
+        self._commands([{"type": "item_close", "args": {"id": task_id}}])
+        url = f"{API}/tasks/{quote(task_id, safe='')}"
+        response = self._transport.request("GET", url)
+        if response.status != 200:
+            raise ApiError("GET", url, response)
+        return _task(response.body, self._zone())
+
+    def reopen_task(self, task_id: str) -> None:
+        self._commands([{"type": "item_uncomplete", "args": {"id": task_id}}])
+
     def _commands(self, commands: list[dict[str, Any]]) -> Any:
         """Send sync commands and return the response; raise
         `CommandRejected` if any of them fails."""
