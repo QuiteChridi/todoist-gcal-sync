@@ -10,6 +10,7 @@ from fakes import CalendarUnavailable, FakeCalendar, FakeTodoist
 from todoist_gcal_sync.config import Config, load_config
 from todoist_gcal_sync.domain import Task
 from todoist_gcal_sync.engine import run_cycle
+from todoist_gcal_sync.event_content import Names, event_for
 from todoist_gcal_sync.state import StateStore
 
 NOW = datetime(2026, 10, 17, 8, 0, tzinfo=UTC)
@@ -1681,4 +1682,188 @@ def test_a_newer_calendar_move_of_an_event_whose_task_was_completed_in_todoist_k
     assert task.checked and task.due_datetime == TOMORROW_9 + timedelta(hours=2)
     [event] = world.calendar.events()
     assert (event.summary, event.color_id) == ("✓ Write report", "10")
+    _assert_quiet_afterwards(world)
+
+
+# -- recovery --
+
+
+def test_an_event_deleted_while_the_sync_token_was_gone_removes_the_tasks_date(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.todoist.add_task("t2", "Call Anna", due_datetime=TOMORROW_9 + timedelta(hours=2))
+    world.cycle()
+    [report] = [e for e in world.calendar.events() if e.todoist_id == "t1"]
+    world.calendar.user_deletes_event(report.id or "")
+    world.calendar.expire_sync_tokens()
+
+    world.cycle()
+
+    tasks = {t.id: t for t in world.todoist.tasks()}
+    assert tasks["t1"].due_datetime is None and tasks["t1"].due_date is None
+    assert tasks["t2"].due_datetime == TOMORROW_9 + timedelta(hours=2)
+    assert [e.todoist_id for e in world.calendar.events()] == ["t2"]
+    _assert_quiet_afterwards(world)
+
+
+def test_edits_made_while_the_sync_token_was_gone_are_still_read(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, duration_minutes=30)
+    world.cycle()
+    _edit_event(world, start=TOMORROW_9 + timedelta(hours=2), end=TOMORROW_9 + timedelta(hours=3))
+    world.calendar.expire_sync_tokens()
+
+    world.cycle()
+
+    assert _only_task(world).due_datetime == TOMORROW_9 + timedelta(hours=2)
+    _assert_quiet_afterwards(world)
+
+
+def test_a_task_changed_after_the_last_write_keeps_its_date_when_its_event_was_deleted_unseen(
+    world: World,
+) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    [event] = world.calendar.events()
+    world.calendar.user_deletes_event(event.id or "")
+    world.calendar.expire_sync_tokens()
+    world.todoist.now = LATER
+    world.todoist.update_task("t1", content="Write the report")
+
+    world.cycle()
+
+    task = _only_task(world)
+    assert task.due_datetime == TOMORROW_9
+    [new_event] = world.calendar.events()
+    assert new_event.summary == "Write the report"
+    _assert_quiet_afterwards(world)
+
+
+def _lose_state(world: World) -> None:
+    world.store = StateStore.open(":memory:")
+
+
+def test_a_lost_state_store_adopts_the_existing_events_instead_of_recreating_them(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.todoist.add_task("t2", "Pay rent", due_date=date(2026, 10, 20))
+    world.cycle()
+    tasks, events = world.todoist.tasks(), world.calendar.events()
+    _lose_state(world)
+    world.calendar.writes.clear()
+
+    world.cycle()
+
+    assert world.calendar.writes == []
+    assert world.calendar.events() == events
+    assert world.todoist.tasks() == tasks
+    _assert_quiet_afterwards(world)
+
+
+def test_after_a_rebuild_the_adopted_events_are_synced_both_ways(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, duration_minutes=30)
+    world.cycle()
+    _lose_state(world)
+    world.cycle()
+
+    _edit_event(world, start=TOMORROW_9 + timedelta(hours=2), end=TOMORROW_9 + timedelta(hours=3))
+    world.cycle()
+    assert _only_task(world).due_datetime == TOMORROW_9 + timedelta(hours=2)
+
+    world.todoist.update_task("t1", content="Write the report")
+    world.cycle()
+    [event] = world.calendar.events()
+    assert event.summary == "Write the report"
+    _assert_quiet_afterwards(world)
+
+
+def test_a_rebuild_overwrites_an_event_that_differs_from_its_task(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    _edit_event(world, summary="Edited while the state was lost")
+    _lose_state(world)
+
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.summary == "Write report"
+    assert _only_task(world).content == "Write report"
+    _assert_quiet_afterwards(world)
+
+
+def test_a_rebuild_recognizes_history_copies(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+    world.todoist.now = LATER
+    world.todoist.complete_task("t1")
+    world.cycle()
+    events = world.calendar.events()
+    assert len(events) == 2
+    _lose_state(world)
+    world.calendar.writes.clear()
+
+    world.cycle()
+
+    assert world.calendar.writes == []
+    assert world.calendar.events() == events
+    # A copy that is recognized is restored when edited, and no second one appears.
+    [copy] = [e for e in world.calendar.events() if e.history_copy]
+    world.calendar.user_edits_event(copy.id or "", summary="Mine")
+    world.cycle()
+    assert sorted(e.summary for e in world.calendar.events()) == ["Water plants", "✓ Water plants"]
+    _assert_quiet_afterwards(world)
+
+
+def test_a_rebuild_leaves_no_event_for_a_task_that_should_have_none(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    world.todoist.remove_due_date("t1")
+    _lose_state(world)
+
+    world.cycle()
+
+    assert world.calendar.events() == []
+    _assert_quiet_afterwards(world)
+
+
+def test_a_rebuild_treats_events_without_a_task_id_as_new(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    world.calendar.user_creates_event(summary="Dentist", start=TOMORROW_9, end=TOMORROW_9 + timedelta(hours=1))
+    _lose_state(world)
+
+    world.cycle()
+    world.cycle()  # Todoist reports the new task; its event gets the full description
+
+    assert sorted(t.content for t in world.todoist.tasks()) == ["Dentist", "Write report"]
+    assert sorted(e.summary for e in world.calendar.events()) == ["Dentist", "Write report"]
+    _assert_quiet_afterwards(world)
+
+
+def test_a_rebuild_in_dry_run_logs_the_adoption_and_changes_nothing(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    events = world.calendar.events()
+    _lose_state(world)
+    world.config = replace(world.config, dry_run=True)
+    world.calendar.writes.clear()
+
+    with caplog.at_level(logging.INFO):
+        world.cycle()
+
+    assert "adopt event" in caplog.text
+    assert "insert event" not in caplog.text
+    assert world.calendar.events() == events
+    assert world.calendar.writes == []
+    assert world.store.mappings() == {}
+
+
+def test_a_retried_cycle_adopts_an_event_inserted_before_its_mapping_was_recorded(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    # The insert succeeded, but the cycle died before recording it.
+    world.calendar.insert_event(event_for(_only_task(world), world.config, Names()))
+
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.todoist_id == "t1"
     _assert_quiet_afterwards(world)

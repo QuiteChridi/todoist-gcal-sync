@@ -4,11 +4,11 @@
 
 **Blocked by:** 10, 12
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 410 → full resync, no duplicates, sync continues incrementally afterwards
-- [ ] Empty state store with populated calendar and Todoist → mapping rebuilt, zero creates, and history copies recognized as history copies
-- [ ] Events without a `todoistId` found during a rebuild are treated as new calendar events (ticket 12's rule)
+- [x] 410 → full resync, no duplicates, sync continues incrementally afterwards
+- [x] Empty state store with populated calendar and Todoist → mapping rebuilt, zero creates, and history copies recognized as history copies
+- [x] Events without a `todoistId` found during a rebuild are treated as new calendar events (ticket 12's rule)
 
 ## Comments
 

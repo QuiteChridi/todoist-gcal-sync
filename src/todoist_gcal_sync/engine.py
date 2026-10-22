@@ -9,7 +9,7 @@ never write and never know whether the cycle is a dry run.
 import hashlib
 import json
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from todoist_gcal_sync.config import Config
@@ -17,6 +17,7 @@ from todoist_gcal_sync.domain import (
     DeletedEvent,
     Event,
     EventChanges,
+    HistoryCopy,
     Project,
     RecurringCompletion,
     SyncTokenExpired,
@@ -36,6 +37,8 @@ from todoist_gcal_sync.scope import excluded_project_ids, in_scope
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.state import StateStore
 from todoist_gcal_sync.writes import (
+    AdoptEvent,
+    AdoptHistoryCopy,
     CompleteTaskFromEvent,
     CreateTaskForEvent,
     DeleteEventForTask,
@@ -92,13 +95,15 @@ def run_cycle(
         since = now - timedelta(days=config.history_window_days)
         task_changes = replace(task_changes, tasks=_newest(task_changes.tasks, todoist.completed_tasks(since, now)))
     event_changes = calendar.list_changes(store.sync_token("calendar"))
-    if isinstance(event_changes, SyncTokenExpired):
-        # Reconciling a full listing against the mapping arrives with the
-        # recovery rules; for now the listing only renews the token.
+    full_listing = isinstance(event_changes, SyncTokenExpired)
+    if full_listing:
+        # The full listing reports no deletions, so a mapped event that it
+        # leaves out was deleted.
         event_changes = calendar.list_changes(None)
-        assert not isinstance(event_changes, SyncTokenExpired)
+    assert not isinstance(event_changes, SyncTokenExpired)
 
-    sync_items = _join(task_changes.tasks, event_changes, store, listing_complete=False)
+    adoptions = _adoptions(event_changes, task_changes.tasks, store)
+    sync_items = _join(task_changes.tasks, event_changes, store, adoptions, listing_complete=full_listing)
     completions = _recurring_completions(todoist, task_changes.tasks, store, now)
     projects = todoist.projects() if any(not task.is_deleted for task in task_changes.tasks) else []
     context = Context(
@@ -109,6 +114,8 @@ def run_cycle(
         completions=completions,
     )
     writes = writes_for(config, todoist, calendar, store)
+    for intent in adoptions.intents():
+        writes.perform(intent)
     for event in _created_events(event_changes, store, config, now):
         task = new_task_for(event, config)
         writes.perform(CreateTaskForEvent(task, event, lambda t: event_for(t, config, Names())))
@@ -243,8 +250,59 @@ def _edited_history_copies(event_changes: EventChanges, store: StateStore) -> li
     return intents
 
 
+@dataclass(frozen=True)
+class Adoptions:
+    """Events our own earlier writes made but the state store doesn't know:
+    the store was lost, or a cycle died between an insert and recording it.
+    The rules treat them as already synced, so a dry run sees them too."""
+
+    events: dict[str, Event] = field(default_factory=dict[str, Event])
+    """The live event of each task, by task id."""
+    tasks: dict[str, Task] = field(default_factory=dict[str, Task])
+    """The adopted events' tasks as they are now, which become their snapshots."""
+    copies: list[HistoryCopy] = field(default_factory=list[HistoryCopy])
+
+    def intents(self) -> list[Intent]:
+        return [
+            *(AdoptEvent(self.tasks[task_id], event) for task_id, event in self.events.items()),
+            *(AdoptHistoryCopy(copy) for copy in self.copies),
+        ]
+
+
+def _adoptions(event_changes: EventChanges, tasks: list[Task], store: StateStore) -> Adoptions:
+    """The listed events that carry a task id but that the store doesn't know.
+
+    A live event is adopted only for a task read this cycle and without an
+    event of its own: a full read has every task, and a retried cycle reads
+    again the tasks that it didn't finish."""
+    by_id = {task.id: task for task in tasks}
+    mappings = store.mappings()
+    mapped = set(mappings.values())
+    adopted = Adoptions()
+    for event in event_changes.events:
+        if event.id is None or event.todoist_id is None or event.id in mapped:
+            continue
+        if event.history_copy:
+            if store.history_copy(event.id) is None:
+                # Occurrences are named by their start in UTC, as the copies are written.
+                start = event.start.astimezone(UTC) if isinstance(event.start, datetime) else event.start
+                adopted.copies.append(HistoryCopy(event.todoist_id, start.isoformat(), event))
+        elif (
+            event.todoist_id in by_id
+            and event.todoist_id not in mappings
+            and event.todoist_id not in adopted.events
+        ):
+            adopted.events[event.todoist_id] = event
+            adopted.tasks[event.todoist_id] = by_id[event.todoist_id]
+    return adopted
+
+
 def _join(
-    tasks: list[Task], event_changes: EventChanges, store: StateStore, listing_complete: bool
+    tasks: list[Task],
+    event_changes: EventChanges,
+    store: StateStore,
+    adoptions: Adoptions,
+    listing_complete: bool,
 ) -> list[SyncItem]:
     """Pair each changed task and each changed event with its counterpart
     through the mapping, and read their snapshots.
@@ -252,11 +310,17 @@ def _join(
     After a complete listing, a mapped event that isn't listed was deleted.
     """
     task_for_event = {event_id: task_id for task_id, event_id in store.mappings().items()}
+    task_for_event |= {event.id: task_id for task_id, event in adoptions.events.items() if event.id is not None}
     event_side: list[Event | DeletedEvent] = [*event_changes.events, *event_changes.deleted]
     if listing_complete:
         reported = {change.id for change in event_side}
+        # Nobody says when they were deleted. The last write to the task's
+        # event is the best lower bound, so a task changed since then still
+        # counts as changed after the deletion.
         event_side += [
-            DeletedEvent(event_id, deleted_at=None) for event_id in task_for_event if event_id not in reported
+            DeletedEvent(event_id, deleted_at=_last_written(store, task_id))
+            for event_id, task_id in task_for_event.items()
+            if event_id not in reported
         ]
 
     changed_events: dict[str, Event | DeletedEvent] = {}
@@ -272,15 +336,21 @@ def _join(
         SyncItem(
             task_id=task_id,
             task=changed_tasks.get(task_id),
-            task_snapshot=store.synced_task(task_id),
+            task_snapshot=store.synced_task(task_id) or adoptions.tasks.get(task_id),
             event=changed_events.get(task_id),
-            event_snapshot=store.synced_event(task_id),
-            history_occurrences=frozenset(store.history_occurrences(task_id)),
+            event_snapshot=store.synced_event(task_id) or adoptions.events.get(task_id),
+            history_occurrences=frozenset(store.history_occurrences(task_id))
+            | {copy.occurrence for copy in adoptions.copies if copy.task_id == task_id},
         )
         # Event-side changes first, as the old deletion pass ran first. Only
         # the order of writes within a failed cycle depends on it.
         for task_id in dict.fromkeys([*changed_events, *changed_tasks])
     ]
+
+
+def _last_written(store: StateStore, task_id: str) -> datetime | None:
+    event = store.synced_event(task_id)
+    return None if event is None else event.updated
 
 
 def _reconcile(sync_item: SyncItem, context: Context) -> list[Intent]:

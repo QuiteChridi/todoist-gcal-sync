@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from typing import Protocol
 
 from todoist_gcal_sync.config import Config
-from todoist_gcal_sync.domain import Event, Task
+from todoist_gcal_sync.domain import Event, HistoryCopy, Task
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.state import StateStore
 
@@ -34,6 +34,35 @@ class InsertEventForTask:
 
     def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
         store.record_synced(self.task, calendar.insert_event(self.event))
+
+
+@dataclass(frozen=True)
+class AdoptEvent:
+    """The task already has an event the state store doesn't know, as after
+    losing the store or a cycle that died between inserting and recording:
+    the pair is recorded as synced, and the next rules bring them together."""
+
+    task: Task
+    event: Event
+
+    def describe(self) -> str:
+        return f"adopt event {self.event.id} as the event of task {self.task.id}"
+
+    def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        store.record_synced(self.task, self.event)
+
+
+@dataclass(frozen=True)
+class AdoptHistoryCopy:
+    """An event that is a history copy the state store doesn't know."""
+
+    copy: HistoryCopy
+
+    def describe(self) -> str:
+        return f"adopt event {self.copy.event.id} as the history copy of task {self.copy.task_id}"
+
+    def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        store.record_history_copy(self.copy.task_id, self.copy.occurrence, self.copy.event)
 
 
 @dataclass(frozen=True)
@@ -212,7 +241,7 @@ class KeepDateAfterEventDeleted:
 
 
 type Intent = (
-    CreateTaskForEvent | UpdateTaskFromEvent | CompleteTaskFromEvent | ReopenTaskFromEvent | RestoreHistoryCopy | InsertEventForTask | InsertHistoryCopy | PatchEventForTask | DeleteEventForTask | RemoveDueDateForDeletedEvent | KeepDateAfterEventDeleted
+    AdoptEvent | AdoptHistoryCopy | CreateTaskForEvent | UpdateTaskFromEvent | CompleteTaskFromEvent | ReopenTaskFromEvent | RestoreHistoryCopy | InsertEventForTask | InsertHistoryCopy | PatchEventForTask | DeleteEventForTask | RemoveDueDateForDeletedEvent | KeepDateAfterEventDeleted
 )
 
 
