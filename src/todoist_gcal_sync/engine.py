@@ -22,6 +22,7 @@ from todoist_gcal_sync.domain import (
     SyncTokenExpired,
     Task,
 )
+from todoist_gcal_sync.calendar_edits import task_after_edit
 from todoist_gcal_sync.event_content import (
     Names,
     event_for,
@@ -40,6 +41,7 @@ from todoist_gcal_sync.writes import (
     KeepDateAfterEventDeleted,
     PatchEventForTask,
     RemoveDueDateForDeletedEvent,
+    UpdateTaskFromEvent,
     writes_for,
 )
 
@@ -266,11 +268,21 @@ def _reconcile(sync_item: SyncItem, context: Context) -> list[Intent]:
         assert isinstance(event, Event)
         assert snapshot is not None
         assert sync_item.task_snapshot is not None
-        # Only the fields generated one way are overwritten so far; the
-        # Calendar → Todoist rules for other edits don't exist yet.
-        if only_generated_edited(event, snapshot):
-            return [PatchEventForTask(sync_item.task_snapshot, snapshot)]
-        return []
+        task_snapshot = sync_item.task_snapshot
+        # Completed tasks don't take edits from the calendar; their rules come later.
+        after = None if task_snapshot.checked else task_after_edit(task_snapshot, event, snapshot, context.config)
+        if after is None:
+            if only_generated_edited(event, snapshot):
+                return [PatchEventForTask(task_snapshot, snapshot)]
+            return []
+        # The event keeps what it generates, and shows the task's new title.
+        # Names are only known for changed tasks, so start from the snapshot.
+        new = event_for(after, context.config, Names())
+        wanted = replace(snapshot, summary=new.summary, start=new.start, end=new.end)
+        intents: list[Intent] = [UpdateTaskFromEvent(task_snapshot, after, event)]
+        if needs_patch(wanted, event):
+            intents.append(PatchEventForTask(after, wanted))
+        return intents
     return [
         *_history_copies(sync_item, task, context),
         *_follow_task(task, snapshot, context, event),

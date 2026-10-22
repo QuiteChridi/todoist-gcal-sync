@@ -8,6 +8,7 @@ import pytest
 
 from fakes import CalendarUnavailable, FakeCalendar, FakeTodoist
 from todoist_gcal_sync.config import Config, load_config
+from todoist_gcal_sync.domain import Task
 from todoist_gcal_sync.engine import run_cycle
 from todoist_gcal_sync.state import StateStore
 
@@ -1067,3 +1068,180 @@ def test_a_recurring_task_completed_for_good_turns_green_like_any_task(world: Wo
 
     live = [e for e in world.calendar.events() if not e.history_copy]
     assert [(e.summary, e.color_id) for e in live] == [("✓ Water plants", "10")]
+
+
+# -- calendar edits update the task --
+
+
+def _edit_event(world: World, **changes: object) -> None:
+    [event] = [e for e in world.calendar.events() if not e.history_copy]
+    world.calendar.user_edits_event(event.id or "", **changes)
+
+
+def _only_task(world: World) -> Task:
+    [task] = world.todoist.tasks()
+    return task
+
+
+def _assert_quiet_afterwards(world: World) -> None:
+    tasks, events = world.todoist.tasks(), world.calendar.events()
+    world.calendar.writes.clear()
+    world.cycle()
+    assert world.todoist.tasks() == tasks
+    assert world.calendar.events() == events
+    assert world.calendar.writes == []
+
+
+def test_moving_an_event_moves_the_task(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, duration_minutes=30)
+    world.cycle()
+
+    _edit_event(world, start=TOMORROW_9 + timedelta(hours=2), end=TOMORROW_9 + timedelta(hours=2, minutes=30))
+    world.cycle()
+
+    task = _only_task(world)
+    assert task.due_datetime == TOMORROW_9 + timedelta(hours=2)
+    assert task.duration_minutes == 30
+    _assert_quiet_afterwards(world)
+
+
+def test_resizing_an_event_sets_the_task_duration(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, duration_minutes=30)
+    world.cycle()
+
+    _edit_event(world, end=TOMORROW_9 + timedelta(minutes=90))
+    world.cycle()
+
+    task = _only_task(world)
+    assert task.due_datetime == TOMORROW_9
+    assert task.duration_minutes == 90
+    _assert_quiet_afterwards(world)
+
+
+def test_resizing_an_event_of_a_task_without_duration_sets_one(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+
+    _edit_event(world, end=TOMORROW_9 + timedelta(minutes=15))
+    world.cycle()
+
+    assert _only_task(world).duration_minutes == 15
+    _assert_quiet_afterwards(world)
+
+
+def test_moving_an_all_day_event_moves_the_date(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_date=date(2026, 10, 18))
+    world.cycle()
+
+    _edit_event(world, start=date(2026, 10, 20), end=date(2026, 10, 21))
+    world.cycle()
+
+    task = _only_task(world)
+    assert (task.due_date, task.due_datetime) == (date(2026, 10, 20), None)
+    _assert_quiet_afterwards(world)
+
+
+def test_making_an_event_all_day_makes_the_task_date_only(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, duration_minutes=30)
+    world.cycle()
+
+    _edit_event(world, start=date(2026, 10, 18), end=date(2026, 10, 19))
+    world.cycle()
+
+    task = _only_task(world)
+    assert (task.due_date, task.due_datetime) == (date(2026, 10, 18), None)
+    _assert_quiet_afterwards(world)
+
+
+def test_making_an_event_timed_gives_the_task_a_time_and_duration(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_date=date(2026, 10, 18))
+    world.cycle()
+
+    _edit_event(world, start=TOMORROW_9, end=TOMORROW_9 + timedelta(minutes=45))
+    world.cycle()
+
+    task = _only_task(world)
+    assert (task.due_date, task.due_datetime) == (None, TOMORROW_9)
+    assert task.duration_minutes == 45
+    _assert_quiet_afterwards(world)
+
+
+def test_renaming_an_event_renames_the_task(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+
+    _edit_event(world, summary="Write the report")
+    world.cycle()
+
+    assert _only_task(world).content == "Write the report"
+    _assert_quiet_afterwards(world)
+
+
+def test_a_check_prefix_typed_into_an_event_title_is_stripped_from_the_task(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+
+    _edit_event(world, summary="✓ Write the report")
+    world.cycle()
+
+    assert _only_task(world).content == "Write the report"
+    [event] = world.calendar.events()
+    assert event.summary == "Write the report"
+    _assert_quiet_afterwards(world)
+
+
+def test_moving_the_event_of_a_recurring_task_keeps_it_recurring(world: World) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+
+    _edit_event(world, start=TOMORROW_9 + timedelta(hours=3), end=TOMORROW_9 + timedelta(hours=4))
+    world.cycle()
+
+    task = _only_task(world)
+    assert task.is_recurring
+    assert task.due_datetime == TOMORROW_9 + timedelta(hours=3)
+    _assert_quiet_afterwards(world)
+
+
+def test_a_calendar_edit_keeps_the_events_generated_description(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, description="Use the Q3 numbers.")
+    world.cycle()
+    [synced] = world.calendar.events()
+
+    _edit_event(world, summary="Write the report", description="My own notes")
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.description == synced.description
+    _assert_quiet_afterwards(world)
+
+
+def test_dry_run_logs_the_planned_task_update_and_changes_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    world = World(write_config(tmp_path, ""))
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    _edit_event(world, summary="Write the report")
+    world.config = replace(world.config, dry_run=True)
+    tasks_before = world.todoist.tasks()
+
+    with caplog.at_level(logging.INFO):
+        world.cycle()
+
+    assert "Write the report" in caplog.text
+    assert world.todoist.tasks() == tasks_before
+
+
+def test_description_edit_to_a_completed_event_is_still_overwritten(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    world.todoist.complete_task("t1")
+    world.cycle()
+    [synced] = world.calendar.events()
+
+    _edit_event(world, description="My own notes")
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.description == synced.description

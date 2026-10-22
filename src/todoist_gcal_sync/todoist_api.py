@@ -96,6 +96,30 @@ class TodoistAdapter:
             titles[task_id] = response.body["content"]
         return titles
 
+    def edit_task(self, before: Task, after: Task) -> None:
+        args: dict[str, Any] = {"id": before.id}
+        if after.content != before.content:
+            args["content"] = after.content
+        if (after.due_datetime, after.due_date) != (before.due_datetime, before.due_date):
+            args["due"] = self._due(after)
+        if after.duration_minutes != before.duration_minutes and after.duration_minutes is not None:
+            args["duration"] = {"amount": after.duration_minutes, "unit": "minute"}
+        if len(args) > 1:
+            self._commands([{"type": "item_update", "args": args}])
+
+    def _due(self, task: Task) -> dict[str, Any]:
+        """The new due date. Sent without the recurrence string, Todoist
+        would turn a recurring task into a one-off."""
+        if task.due_datetime is not None:
+            local = task.due_datetime.astimezone(self._zone()).replace(tzinfo=None)
+            due: dict[str, Any] = {"date": local.isoformat(timespec="seconds")}
+        else:
+            assert task.due_date is not None
+            due = {"date": task.due_date.isoformat()}
+        if task.is_recurring and task.due_string is not None:
+            due |= {"string": task.due_string, "lang": task.due_lang}
+        return due
+
     def remove_due_date(self, task_id: str) -> None:
         self._commands([{"type": "item_update", "args": {"id": task_id, "due": None}}])
 
@@ -142,6 +166,8 @@ def _task(item: Any, zone: ZoneInfo) -> Task:
         checked=item["checked"],
         completed_at=_timestamp(item["completed_at"]),
         is_recurring=bool(item["due"] and item["due"].get("is_recurring")),
+        due_string=item["due"].get("string") if item["due"] else None,
+        due_lang=item["due"].get("lang") if item["due"] else None,
         completed_count=item.get("completed_count", 0),
         is_deleted=item["is_deleted"],
     )

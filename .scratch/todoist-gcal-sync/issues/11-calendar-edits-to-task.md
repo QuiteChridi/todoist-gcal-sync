@@ -4,11 +4,11 @@
 
 **Blocked by:** 02, 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Move → due date/time updated; resize → duration updated
-- [ ] All-day ↔ timed → date-only ↔ datetime due
-- [ ] Rename → task title updated, `✓ ` prefix stripped
-- [ ] Moving a recurring task's event → due updated and the task is still recurring
-- [ ] No echo: the cycle after a calendar edit makes no writes
-- [ ] Adapter coverage for batched `item_update`
+- [x] Move → due date/time updated; resize → duration updated
+- [x] All-day ↔ timed → date-only ↔ datetime due
+- [x] Rename → task title updated, `✓ ` prefix stripped
+- [x] Moving a recurring task's event → due updated and the task is still recurring
+- [x] No echo: the cycle after a calendar edit makes no writes
+- [x] Adapter coverage for batched `item_update`

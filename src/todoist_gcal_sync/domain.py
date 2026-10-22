@@ -26,6 +26,10 @@ class Task:
     """Completed. A recurring task stays unchecked when an occurrence is completed."""
     completed_at: datetime | None = None
     is_recurring: bool = False
+    due_string: str | None = None
+    """The due date as Todoist keeps it in words, such as `every day`. For a
+    recurring task it is the rule, which a reschedule has to send along."""
+    due_lang: str | None = None
     completed_count: int = 0
     """How often the task was completed. Completing an occurrence of a
     recurring task raises it, though the task stays unchecked."""

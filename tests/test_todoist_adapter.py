@@ -1,5 +1,6 @@
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -389,3 +390,57 @@ def test_failing_activity_request_is_an_error() -> None:
 
     with pytest.raises(ApiError):
         TodoistAdapter(transport, timezone="UTC").recurring_completions(datetime(2026, 10, 1, tzinfo=UTC))
+
+
+def _sent_args(before: Task, after: Task) -> dict[str, Any]:
+    transport = FakeTransport()
+    transport.answer(sync_status("ok"))
+    TodoistAdapter(transport, timezone="Europe/Vienna").edit_task(before, after)
+    [request] = transport.requests
+    assert request.data is not None
+    [command] = json.loads(request.data["commands"])
+    assert command["type"] == "item_update"
+    return command["args"]
+
+
+TIMED = Task(id="t1", content="Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+
+
+def test_edit_task_sends_one_item_update_with_only_the_changes() -> None:
+    after = replace(
+        TIMED,
+        content="Write the report",
+        due_datetime=datetime(2026, 10, 18, 10, 0, tzinfo=UTC),
+        duration_minutes=45,
+    )
+
+    assert _sent_args(TIMED, after) == {
+        "id": "t1",
+        "content": "Write the report",
+        "due": {"date": "2026-10-18T12:00:00"},
+        "duration": {"amount": 45, "unit": "minute"},
+    }
+
+
+def test_edit_task_sends_only_the_date_for_a_date_only_task() -> None:
+    after = replace(TIMED, due_datetime=None, due_date=date(2026, 10, 20))
+
+    assert _sent_args(TIMED, after) == {"id": "t1", "due": {"date": "2026-10-20"}}
+
+
+def test_edit_task_sends_the_recurrence_rule_with_a_new_date() -> None:
+    before = replace(TIMED, is_recurring=True, due_string="every day at 11:00", due_lang="en")
+    after = replace(before, due_datetime=datetime(2026, 10, 18, 12, 30, tzinfo=UTC))
+
+    assert _sent_args(before, after) == {
+        "id": "t1",
+        "due": {"date": "2026-10-18T14:30:00", "string": "every day at 11:00", "lang": "en"},
+    }
+
+
+def test_the_recurrence_rule_is_read_from_the_due_date() -> None:
+    task = fetch_one(
+        item(due={"date": "2026-10-18T09:00:00", "is_recurring": True, "string": "every day", "lang": "en"})
+    )
+
+    assert (task.due_string, task.due_lang) == ("every day", "en")

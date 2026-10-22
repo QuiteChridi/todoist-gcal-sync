@@ -50,6 +50,23 @@ class PatchEventForTask:
 
 
 @dataclass(frozen=True)
+class UpdateTaskFromEvent:
+    """The user edited the task's event: the task becomes `after`, and `event`
+    as the calendar lists it is the new snapshot."""
+
+    before: Task
+    after: Task
+    event: Event
+
+    def describe(self) -> str:
+        return f"update task {self.after.id} to {self.after.content!r} from its edited event {self.event.id}"
+
+    def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        todoist.edit_task(self.before, self.after)
+        store.record_synced(self.after, self.event)
+
+
+@dataclass(frozen=True)
 class InsertHistoryCopy:
     """An occurrence of a recurring task was completed; `occurrence` names it
     by the start of its copy."""
@@ -113,7 +130,7 @@ class KeepDateAfterEventDeleted:
 
 
 type Intent = (
-    InsertEventForTask | InsertHistoryCopy | PatchEventForTask | DeleteEventForTask | RemoveDueDateForDeletedEvent | KeepDateAfterEventDeleted
+    UpdateTaskFromEvent | InsertEventForTask | InsertHistoryCopy | PatchEventForTask | DeleteEventForTask | RemoveDueDateForDeletedEvent | KeepDateAfterEventDeleted
 )
 
 

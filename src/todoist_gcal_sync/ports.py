@@ -30,6 +30,13 @@ class TodoistPort(Protocol):
         are left out."""
         ...
 
+    def edit_task(self, before: Task, after: Task) -> None:
+        """Change the task from `before` to `after`: title, due date or
+        time, and duration, whichever differ. A recurring task keeps its
+        recurrence when `after` carries the `due_string` and `due_lang` of
+        `before`."""
+        ...
+
     def remove_due_date(self, task_id: str) -> None:
         """Make the task undated; the task itself is kept."""
         ...

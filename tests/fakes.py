@@ -68,6 +68,8 @@ class FakeTodoist:
             parent_id=parent_id,
             updated_at=self.now,
             is_recurring=repeat_days is not None,
+            due_string=None if repeat_days is None else f"every {repeat_days} days",
+            due_lang=None if repeat_days is None else "en",
         )
         if repeat_days is not None:
             self._repeat_days[id] = repeat_days
@@ -138,6 +140,20 @@ class FakeTodoist:
     def task_titles(self, task_ids: list[str]) -> dict[str, str]:
         tasks = {t.id: t for t in self.tasks()}
         return {id: tasks[id].content for id in task_ids if id in tasks}
+
+    def edit_task(self, before: Task, after: Task) -> None:
+        current = self._tasks[before.id]
+        changes: dict[str, Any] = {
+            "content": after.content,
+            "due_datetime": after.due_datetime,
+            "due_date": after.due_date,
+            "duration_minutes": after.duration_minutes,
+        }
+        if current.is_recurring and after.due_string is None:
+            # Like the real API: a new date sent without the rule makes the
+            # task a one-off.
+            changes |= {"is_recurring": False}
+        self.update_task(before.id, **changes)
 
     def remove_due_date(self, task_id: str) -> None:
         self.update_task(task_id, due_datetime=None, due_date=None)
