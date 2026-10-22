@@ -1,5 +1,3 @@
-import json
-import sqlite3
 from datetime import UTC, date, datetime
 
 from todoist_gcal_sync.domain import Event, Task
@@ -37,43 +35,3 @@ def test_snapshots_come_back_as_they_were_recorded() -> None:
     assert synced_all_day == all_day_event
     assert synced_all_day is not None and type(synced_all_day.start) is date
 
-
-def test_snapshots_saved_before_dates_were_tagged_are_read_back() -> None:
-    conn = sqlite3.connect(":memory:")
-    StateStore(conn)
-    conn.execute("PRAGMA user_version = 0")
-    old_task = {
-        "id": "t1",
-        "content": "Pay rent",
-        "due_datetime": None,
-        "duration_minutes": None,
-        "updated_at": "2026-10-17T08:00:00+00:00",
-    }
-    old_event = {
-        "summary": "Pay rent",
-        "start": "2026-10-18",
-        "end": "2026-10-19",
-        "todoist_id": "t1",
-        "id": "evt1",
-        "etag": '"1"',
-        "updated": "2026-10-17T08:00:01+00:00",
-    }
-    with conn:
-        conn.execute("INSERT INTO mappings VALUES ('t1', 'evt1')")
-        conn.execute("INSERT INTO task_snapshots VALUES ('t1', ?)", (json.dumps(old_task),))
-        conn.execute("INSERT INTO event_snapshots VALUES ('evt1', ?)", (json.dumps(old_event),))
-
-    store = StateStore(conn)
-
-    assert store.synced_task("t1") == Task(
-        "t1", "Pay rent", updated_at=datetime(2026, 10, 17, 8, 0, tzinfo=UTC)
-    )
-    assert store.synced_event("t1") == Event(
-        summary="Pay rent",
-        start=date(2026, 10, 18),
-        end=date(2026, 10, 19),
-        todoist_id="t1",
-        id="evt1",
-        etag='"1"',
-        updated=datetime(2026, 10, 17, 8, 0, 1, tzinfo=UTC),
-    )

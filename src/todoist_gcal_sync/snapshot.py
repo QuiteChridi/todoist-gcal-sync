@@ -3,8 +3,7 @@
 Every field of the snapshot is saved, so a field added to `Task` or `Event`
 needs nothing here. Dates and datetimes are tagged (`{"date": ...}`,
 `{"datetime": ...}`), so reading back never guesses which one a string is.
-Tuples are saved as lists and come back as tuples. A field missing from an
-older snapshot takes its default.
+Tuples are saved as lists and come back as tuples.
 """
 
 import json

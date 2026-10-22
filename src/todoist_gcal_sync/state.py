@@ -1,9 +1,8 @@
 """The SQLite state store: sync tokens, the task↔event mapping, and the
 last-synced snapshot of each task and each event."""
 
-import json
 import sqlite3
-from typing import Any, Literal, Self
+from typing import Literal, Self
 
 from todoist_gcal_sync import snapshot
 from todoist_gcal_sync.domain import Event, Task
@@ -28,18 +27,12 @@ CREATE TABLE IF NOT EXISTS event_snapshots (
     snapshot TEXT NOT NULL
 );
 """
-_VERSION = 1
-"""1: snapshot dates are tagged as date or datetime (ticket 07)."""
 
 
 class StateStore:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
         self._conn.executescript(_SCHEMA)
-        if self._conn.execute("PRAGMA user_version").fetchone()[0] < _VERSION:
-            with self._conn:
-                _tag_legacy_dates(self._conn)
-                self._conn.execute(f"PRAGMA user_version = {_VERSION}")
 
     @classmethod
     def open(cls, path: str) -> Self:
@@ -100,24 +93,3 @@ class StateStore:
             if row is not None:
                 self._conn.execute("DELETE FROM event_snapshots WHERE event_id = ?", (row[0],))
 
-
-def _tag_legacy_dates(conn: sqlite3.Connection) -> None:
-    """Rewrite snapshots saved before ticket 07, whose dates and datetimes
-    are bare ISO strings, into the tagged form. The old format is known:
-    `isoformat()` puts a "T" in every datetime and in no date."""
-
-    def tag(value: str | None) -> Any:
-        if value is None:
-            return None
-        return {"datetime": value} if "T" in value else {"date": value}
-
-    for table, key in (("task_snapshots", "task_id"), ("event_snapshots", "event_id")):
-        for row_key, text in conn.execute(f"SELECT {key}, snapshot FROM {table}").fetchall():
-            fields = json.loads(text)
-            # Fixed on purpose: these are the date fields that existed then.
-            for name in ("due_datetime", "due_date", "updated_at", "start", "end", "updated"):
-                if name in fields:
-                    fields[name] = tag(fields[name])
-            conn.execute(
-                f"UPDATE {table} SET snapshot = ? WHERE {key} = ?", (json.dumps(fields, sort_keys=True), row_key)
-            )
