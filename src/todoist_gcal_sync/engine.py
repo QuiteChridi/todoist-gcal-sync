@@ -306,44 +306,109 @@ def _reconcile(sync_item: SyncItem, context: Context) -> list[Intent]:
         assert isinstance(event, Event)
         assert snapshot is not None
         assert sync_item.task_snapshot is not None
-        task_snapshot = sync_item.task_snapshot
-        if task_snapshot.checked:
-            return _locked_event(task_snapshot, event, snapshot)
-        after = task_after_edit(task_snapshot, event, snapshot, context.config)
-        if event.color_id == COMPLETED_COLOR_ID:
-            target = after or task_snapshot
-            new = event_for(target, context.config, Names())
-            wanted = replace(
-                snapshot,
-                summary=f"{COMPLETED_PREFIX}{new.summary}",
-                start=new.start,
-                end=new.end,
-                color_id=COMPLETED_COLOR_ID,
-            )
-            return [CompleteTaskFromEvent(task_snapshot, target, wanted)]
-        if after is None:
-            if only_generated_edited(event, snapshot):
-                return [PatchEventForTask(task_snapshot, snapshot)]
-            return []
-        # The event keeps what it generates, and shows the task's new title.
-        # Names are only known for changed tasks, so start from the snapshot.
-        new = event_for(after, context.config, Names())
-        wanted = replace(snapshot, summary=new.summary, start=new.start, end=new.end)
-        intents: list[Intent] = [UpdateTaskFromEvent(task_snapshot, after, event)]
-        if needs_patch(wanted, event):
-            intents.append(PatchEventForTask(after, wanted))
-        return intents
+        return _follow_event(sync_item.task_snapshot, sync_item.task_snapshot, event, snapshot, Names(), context)
+    if _calendar_wins(sync_item, context):
+        assert isinstance(event, Event)
+        assert snapshot is not None
+        assert sync_item.task_snapshot is not None
+        return [
+            *_history_copies(sync_item, task, context),
+            *_follow_event(task, sync_item.task_snapshot, event, snapshot, context.names, context, conflict=True),
+        ]
     return [
         *_history_copies(sync_item, task, context),
         *_follow_task(task, snapshot, context, event),
     ]
 
 
-def _locked_event(task_snapshot: Task, event: Event, snapshot: Event) -> list[Intent]:
+def _calendar_wins(sync_item: SyncItem, context: Context) -> bool:
+    """Whether the task and its event both changed and the event changed
+    later, so the user's edit to the event beats the task's change.
+
+    Only edits the sync reads back count: an edit to a generated field is
+    overwritten whatever its time. A deleted or no longer synced task has no
+    event to edit."""
+    task, event, snapshot = sync_item.task, sync_item.event, sync_item.event_snapshot
+    task_snapshot = sync_item.task_snapshot
+    if (
+        task is None
+        or not isinstance(event, Event)
+        or snapshot is None
+        or task_snapshot is None
+        or not _wants_event(task, context)
+        or task.updated_at is None
+        or event.updated is None
+        or event.updated <= task.updated_at
+        # A task that equals its snapshot besides its time is our own write.
+        or replace(task, updated_at=None) == replace(task_snapshot, updated_at=None)
+    ):
+        return False
+    if task_snapshot.checked:
+        return event.color_id != COMPLETED_COLOR_ID
+    return event.color_id == COMPLETED_COLOR_ID or task_after_edit(task_snapshot, event, snapshot, context.config) is not None
+
+
+def _follow_event(
+    task: Task,
+    task_snapshot: Task,
+    event: Event,
+    snapshot: Event,
+    names: Names,
+    context: Context,
+    conflict: bool = False,
+) -> list[Intent]:
+    """Make the task match the user's edits to its event.
+
+    `task` is the task as it is now, `task_snapshot` as last synced; they
+    differ when the task changed too and the event's edit wins."""
+    if task_snapshot.checked:
+        return _locked_event(task, event, snapshot, (context.config, names) if conflict else None)
+    after = task_after_edit(task, event, snapshot, context.config)
+    if event.color_id == COMPLETED_COLOR_ID:
+        target = after or task
+        new = event_for(target, context.config, Names())
+        wanted = replace(
+            snapshot,
+            summary=f"{COMPLETED_PREFIX}{new.summary}",
+            start=new.start,
+            end=new.end,
+            color_id=COMPLETED_COLOR_ID,
+        )
+        return [CompleteTaskFromEvent(task, target, wanted)]
+    if after is None:
+        if conflict:
+            # The edit leaves the task as it is now: only the event follows.
+            return _follow_task(task, snapshot, context, event)
+        if only_generated_edited(event, snapshot):
+            return [PatchEventForTask(task, snapshot)]
+        return []
+    # The event keeps what it generates, and shows the task's new title. Names
+    # are only known for changed tasks, so an unchanged one starts from the snapshot.
+    new = event_for(after, context.config, names)
+    if conflict:
+        wanted = replace(new, id=snapshot.id)
+    else:
+        wanted = replace(snapshot, summary=new.summary, start=new.start, end=new.end)
+    intents: list[Intent] = [UpdateTaskFromEvent(task, after, event)]
+    if needs_patch(wanted, event):
+        intents.append(PatchEventForTask(after, wanted))
+    return intents
+
+
+def _locked_event(
+    task_snapshot: Task, event: Event, snapshot: Event, changed: tuple[Config, Names] | None = None
+) -> list[Intent]:
     """A completed task's event takes no edits but its color: taking the
-    completed color off reopens the task, and anything else is overwritten."""
+    completed color off reopens the task, and anything else is overwritten.
+
+    `changed` is the config and names to build the reopened event from when
+    the task changed too, so the event shows the task as it is now."""
     if event.color_id != COMPLETED_COLOR_ID:
-        wanted = replace(snapshot, summary=snapshot.summary.removeprefix(COMPLETED_PREFIX), color_id=None)
+        if changed is None:
+            wanted = replace(snapshot, summary=snapshot.summary.removeprefix(COMPLETED_PREFIX), color_id=None)
+        else:
+            reopened = replace(task_snapshot, checked=False, completed_at=None)
+            wanted = replace(event_for(reopened, *changed), id=snapshot.id)
         return [ReopenTaskFromEvent(task_snapshot, wanted)]
     if needs_patch(snapshot, event):
         return [PatchEventForTask(task_snapshot, snapshot)]

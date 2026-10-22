@@ -1502,3 +1502,183 @@ def test_the_snapshot_of_a_completed_task_keeps_todoists_completed_at(world: Wor
     snapshot = world.store.synced_task("t1")
     assert snapshot is not None
     assert snapshot.completed_at == NOW + timedelta(minutes=5)
+
+
+# -- conflict resolution --
+
+EARLIER = NOW + timedelta(minutes=10)
+LATER_THAN_EARLIER = NOW + timedelta(minutes=20)
+
+
+def _conflict(world: World, *, todoist_at: datetime, calendar_at: datetime) -> None:
+    """Both sides changed the task `t1` and its event since the last sync."""
+    world.todoist.now = todoist_at
+    world.calendar.now = calendar_at
+
+
+def test_both_sides_moved_and_todoist_is_newer_so_the_event_is_overwritten(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, duration_minutes=30)
+    world.cycle()
+
+    _conflict(world, todoist_at=LATER_THAN_EARLIER, calendar_at=EARLIER)
+    _edit_event(world, start=TOMORROW_9 + timedelta(hours=2), end=TOMORROW_9 + timedelta(hours=3))
+    world.todoist.update_task("t1", due_datetime=TOMORROW_9 + timedelta(hours=5))
+    world.cycle()
+
+    assert _only_task(world).due_datetime == TOMORROW_9 + timedelta(hours=5)
+    [event] = world.calendar.events()
+    assert event.start == TOMORROW_9 + timedelta(hours=5)
+    _assert_quiet_afterwards(world)
+
+
+def test_both_sides_moved_and_the_calendar_is_newer_so_the_task_is_updated(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, duration_minutes=30)
+    world.cycle()
+
+    _conflict(world, todoist_at=EARLIER, calendar_at=LATER_THAN_EARLIER)
+    world.todoist.update_task("t1", due_datetime=TOMORROW_9 + timedelta(hours=5))
+    _edit_event(world, start=TOMORROW_9 + timedelta(hours=2), end=TOMORROW_9 + timedelta(hours=3))
+    world.cycle()
+
+    assert _only_task(world).due_datetime == TOMORROW_9 + timedelta(hours=2)
+    [event] = world.calendar.events()
+    assert event.start == TOMORROW_9 + timedelta(hours=2)
+    _assert_quiet_afterwards(world)
+
+
+def test_a_calendar_rename_that_is_newer_keeps_a_todoist_description_change(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+
+    _conflict(world, todoist_at=EARLIER, calendar_at=LATER_THAN_EARLIER)
+    world.todoist.update_task("t1", description="Notes")
+    _edit_event(world, summary="Write the report")
+    world.cycle()
+
+    task = _only_task(world)
+    assert (task.content, task.description) == ("Write the report", "Notes")
+    [event] = world.calendar.events()
+    assert event.summary == "Write the report"
+    assert "Notes" in event.description
+    _assert_quiet_afterwards(world)
+
+
+def test_todoist_completing_beats_an_older_calendar_move(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, duration_minutes=30)
+    world.cycle()
+
+    _conflict(world, todoist_at=LATER_THAN_EARLIER, calendar_at=EARLIER)
+    _edit_event(world, start=TOMORROW_9 + timedelta(hours=2), end=TOMORROW_9 + timedelta(hours=3))
+    world.todoist.complete_task("t1")
+    world.cycle()
+
+    task = _only_task(world)
+    assert task.checked and task.due_datetime == TOMORROW_9
+    [event] = world.calendar.events()
+    assert (event.summary, event.start, event.color_id) == ("✓ Write report", TOMORROW_9, "10")
+    _assert_quiet_afterwards(world)
+
+
+def test_a_newer_completed_color_beats_an_older_todoist_move(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, duration_minutes=30)
+    world.cycle()
+
+    _conflict(world, todoist_at=EARLIER, calendar_at=LATER_THAN_EARLIER)
+    world.todoist.update_task("t1", due_datetime=TOMORROW_9 + timedelta(hours=5))
+    _edit_event(world, color_id="10")
+    world.cycle()
+
+    task = _only_task(world)
+    assert task.checked and task.due_datetime == TOMORROW_9 + timedelta(hours=5)
+    [event] = world.calendar.events()
+    assert (event.summary, event.start, event.color_id) == (
+        "✓ Write report",
+        TOMORROW_9 + timedelta(hours=5),
+        "10",
+    )
+    _assert_quiet_afterwards(world)
+
+
+def test_a_newer_todoist_move_beats_an_older_completed_color(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, duration_minutes=30)
+    world.cycle()
+
+    _conflict(world, todoist_at=LATER_THAN_EARLIER, calendar_at=EARLIER)
+    _edit_event(world, color_id="10")
+    world.todoist.update_task("t1", due_datetime=TOMORROW_9 + timedelta(hours=5))
+    world.cycle()
+
+    assert not _only_task(world).checked
+    [event] = world.calendar.events()
+    assert (event.summary, event.start, event.color_id) == (
+        "Write report",
+        TOMORROW_9 + timedelta(hours=5),
+        None,
+    )
+    _assert_quiet_afterwards(world)
+
+
+def test_a_newer_color_change_reopens_a_task_that_todoist_moved_while_completed(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, duration_minutes=30)
+    world.cycle()
+    world.todoist.complete_task("t1")
+    world.cycle()
+
+    _conflict(world, todoist_at=EARLIER, calendar_at=LATER_THAN_EARLIER)
+    world.todoist.update_task("t1", due_datetime=TOMORROW_9 + timedelta(hours=5))
+    _edit_event(world, color_id=None)
+    world.cycle()
+
+    assert not _only_task(world).checked
+    [event] = world.calendar.events()
+    assert (event.summary, event.color_id) == ("Write report", None)
+    _assert_quiet_afterwards(world)
+
+
+def test_an_edit_to_a_description_does_not_win_a_conflict(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+
+    _conflict(world, todoist_at=EARLIER, calendar_at=LATER_THAN_EARLIER)
+    world.todoist.update_task("t1", due_datetime=TOMORROW_9 + timedelta(hours=5))
+    _edit_event(world, description="mine")
+    world.cycle()
+
+    assert _only_task(world).due_datetime == TOMORROW_9 + timedelta(hours=5)
+    [event] = world.calendar.events()
+    assert event.start == TOMORROW_9 + timedelta(hours=5)
+    assert event.description != "mine"
+    _assert_quiet_afterwards(world)
+
+
+def test_a_newer_calendar_move_to_the_time_todoist_already_has_keeps_that_time(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, duration_minutes=30)
+    world.cycle()
+
+    _conflict(world, todoist_at=EARLIER, calendar_at=LATER_THAN_EARLIER)
+    world.todoist.update_task("t1", due_datetime=TOMORROW_9 + timedelta(hours=2))
+    _edit_event(world, start=TOMORROW_9 + timedelta(hours=2), end=TOMORROW_9 + timedelta(hours=2, minutes=30))
+    world.cycle()
+
+    assert _only_task(world).due_datetime == TOMORROW_9 + timedelta(hours=2)
+    [event] = world.calendar.events()
+    assert event.start == TOMORROW_9 + timedelta(hours=2)
+    _assert_quiet_afterwards(world)
+
+
+def test_a_newer_calendar_move_of_an_event_whose_task_was_completed_in_todoist_keeps_it_completed(
+    world: World,
+) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, duration_minutes=30)
+    world.cycle()
+
+    _conflict(world, todoist_at=EARLIER, calendar_at=LATER_THAN_EARLIER)
+    world.todoist.complete_task("t1")
+    _edit_event(world, start=TOMORROW_9 + timedelta(hours=2), end=TOMORROW_9 + timedelta(hours=3))
+    world.cycle()
+
+    task = _only_task(world)
+    assert task.checked and task.due_datetime == TOMORROW_9 + timedelta(hours=2)
+    [event] = world.calendar.events()
+    assert (event.summary, event.color_id) == ("✓ Write report", "10")
+    _assert_quiet_afterwards(world)

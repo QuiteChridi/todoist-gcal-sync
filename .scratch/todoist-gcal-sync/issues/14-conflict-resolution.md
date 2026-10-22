@@ -4,9 +4,9 @@
 
 **Blocked by:** 11
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Both sides changed, Todoist newer → event overwritten from the task
-- [ ] Both sides changed, calendar newer → task updated from the event
-- [ ] Conflicts involving completion (one side completes, the other moves) resolve by the same rule
-- [ ] No echo after a conflict is resolved
+- [x] Both sides changed, Todoist newer → event overwritten from the task
+- [x] Both sides changed, calendar newer → task updated from the event
+- [x] Conflicts involving completion (one side completes, the other moves) resolve by the same rule
+- [x] No echo after a conflict is resolved
