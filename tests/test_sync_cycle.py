@@ -499,3 +499,60 @@ def test_dry_run_logs_the_planned_date_removal_and_changes_nothing(
     world.cycle()
     [task] = world.todoist.tasks()
     assert task.due_datetime is None
+
+
+def test_dry_run_plans_every_write_kind_and_going_live_carries_out_the_plan(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Later tickets add their write kind to this world instead of writing
+    # their own dry-run test.
+    world.todoist.add_task("patched", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC))
+    world.todoist.add_task("deleted", "Call Anna", due_datetime=datetime(2026, 10, 18, 11, 0, tzinfo=UTC))
+    world.todoist.add_task("undated", "Pay rent", due_date=date(2026, 10, 18))
+    world.todoist.add_task("kept", "Book flights", due_date=date(2026, 10, 19))
+    world.cycle()
+    events = {e.todoist_id or "": e for e in world.calendar.events()}
+    world.todoist.update_task("patched", content="Write final report")
+    world.todoist.delete_task("deleted")
+    world.calendar.now = LATER
+    world.calendar.user_deletes_event(events["undated"].id or "")
+    world.calendar.user_deletes_event(events["kept"].id or "")
+    world.todoist.now = LATER_STILL
+    world.todoist.update_task("kept", content="Book cheap flights")
+    world.todoist.add_task("inserted", "Water plants", due_date=date(2026, 10, 20))
+    tasks_before = world.todoist.tasks()
+    events_before = world.calendar.events()
+    world.calendar.writes.clear()
+    world.config = replace(world.config, dry_run=True)
+
+    for _ in range(2):  # The second dry run plans the same writes again.
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            world.cycle()
+
+        for planned in [
+            f"would patch event {events['patched'].id} to 'Write final report'",
+            f"would delete event {events['deleted'].id}",
+            f"would remove the due date of task undated, whose event {events['undated'].id} was deleted",
+            "would keep the date of task kept",
+            "would insert event 'Book cheap flights'",
+            "would insert event 'Water plants'",
+        ]:
+            assert planned in caplog.text
+        assert world.todoist.tasks() == tasks_before
+        assert world.calendar.events() == events_before
+        assert world.calendar.writes == []
+
+    world.config = replace(world.config, dry_run=False)
+    world.cycle()
+
+    tasks = {t.id: t for t in world.todoist.tasks()}
+    assert tasks["undated"].due_date is None
+    assert tasks["kept"].due_date == date(2026, 10, 19)
+    patched_id = events["patched"].id
+    events = {e.todoist_id or "": e for e in world.calendar.events()}
+    assert sorted(events) == ["inserted", "kept", "patched"]
+    assert events["patched"].id == patched_id
+    assert events["patched"].summary == "Write final report"
+    assert events["kept"].summary == "Book cheap flights"
+    assert events["inserted"].summary == "Water plants"

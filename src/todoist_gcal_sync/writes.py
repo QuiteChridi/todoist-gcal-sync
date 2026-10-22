@@ -1,0 +1,146 @@
+"""The write module: every write a sync cycle makes, to Todoist, the calendar
+and the state store.
+
+The sync rules decide intents, named after sync outcomes; the write module
+carries them out. Live, it performs each write and records the confirmed
+result in the state store. In a dry run it only logs the planned write and
+records nothing, so going live repeats the plan. This is the only place that
+knows whether the cycle is a dry run.
+
+Writes that depend on each other's results are one intent, so a dry run never
+has to make up a result.
+"""
+
+import logging
+from dataclasses import dataclass
+from typing import Protocol
+
+from todoist_gcal_sync.config import Config
+from todoist_gcal_sync.domain import Event, Task
+from todoist_gcal_sync.ports import CalendarPort, TodoistPort
+from todoist_gcal_sync.state import StateStore
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class InsertEventForTask:
+    task: Task
+    event: Event
+
+    def describe(self) -> str:
+        return f"insert event {self.event.summary!r} at {self.event.start} for task {self.task.id}"
+
+    def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        store.record_synced(self.task, calendar.insert_event(self.event))
+
+
+@dataclass(frozen=True)
+class PatchEventForTask:
+    task: Task
+    event: Event
+
+    def describe(self) -> str:
+        return (
+            f"patch event {self.event.id} to {self.event.summary!r} at {self.event.start} for task {self.task.id}"
+        )
+
+    def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        store.record_synced(self.task, calendar.patch_event(self.event))
+
+
+@dataclass(frozen=True)
+class DeleteEventForTask:
+    """The task was deleted or lost its date."""
+
+    task_id: str
+    event: Event
+
+    def describe(self) -> str:
+        return f"delete event {self.event.id} ({self.event.summary!r}) for task {self.task_id}"
+
+    def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        assert self.event.id is not None
+        calendar.delete_event(self.event.id)
+        store.forget_task(self.task_id)
+
+
+@dataclass(frozen=True)
+class RemoveDueDateForDeletedEvent:
+    task_id: str
+    event_id: str
+
+    def describe(self) -> str:
+        return f"remove the due date of task {self.task_id}, whose event {self.event_id} was deleted"
+
+    def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        todoist.remove_due_date(self.task_id)
+        store.forget_task(self.task_id)
+
+
+@dataclass(frozen=True)
+class KeepDateAfterEventDeleted:
+    """The task changed after its event was deleted, so it keeps its date.
+    Only the mapping is forgotten; the task gets a new event."""
+
+    task_id: str
+    event_id: str
+
+    def describe(self) -> str:
+        return (
+            f"keep the date of task {self.task_id}, which changed after its event {self.event_id}"
+            " was deleted"
+        )
+
+    def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        store.forget_task(self.task_id)
+
+
+type Intent = (
+    InsertEventForTask | PatchEventForTask | DeleteEventForTask | RemoveDueDateForDeletedEvent | KeepDateAfterEventDeleted
+)
+
+
+class Writes(Protocol):
+    def perform(self, intent: Intent) -> None:
+        """Carry out the intent, or only log it in a dry run."""
+        ...
+
+    def commit(self, todoist_token: str, calendar_token: str) -> None:
+        """Advance both sync tokens, or nothing in a dry run. Called last,
+        once every intent of the cycle was performed; a failed write never
+        reaches it, so a failed cycle is retried in full."""
+        ...
+
+
+def writes_for(config: Config, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> Writes:
+    return DryRunWrites() if config.dry_run else LiveWrites(todoist, calendar, store)
+
+
+class LiveWrites:
+    def __init__(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        self._todoist = todoist
+        self._calendar = calendar
+        self._store = store
+
+    def perform(self, intent: Intent) -> None:
+        # Each intent records its write as soon as its side confirms it, so a
+        # retry after a failed cycle compares against what was really written
+        # and neither repeats nor duplicates it.
+        intent.carry_out(self._todoist, self._calendar, self._store)
+        log.info("%s", intent.describe())
+
+    def commit(self, todoist_token: str, calendar_token: str) -> None:
+        # Our own writes come back in the next listing; echo suppression
+        # against the stored snapshots arrives with the Calendar → Todoist
+        # rules.
+        self._store.set_sync_tokens(todoist=todoist_token, calendar=calendar_token)
+
+
+class DryRunWrites:
+    def perform(self, intent: Intent) -> None:
+        log.info("dry run: would %s", intent.describe())
+
+    def commit(self, todoist_token: str, calendar_token: str) -> None:
+        # Leave the tokens alone so going live repeats this plan.
+        pass

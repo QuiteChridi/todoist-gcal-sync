@@ -1,11 +1,11 @@
 """The sync engine: one cycle of two-way sync between Todoist and the calendar.
 
 A cycle reads both sides' changes, joins them through the mapping into one
-sync item per task, then reconciles each sync item on its own and applies
-the outcome before moving on to the next.
+sync item per task, then reconciles each sync item on its own into intents
+and hands them to the write module before moving on to the next. The rules
+never write and never know whether the cycle is a dry run.
 """
 
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -14,10 +14,17 @@ from todoist_gcal_sync.config import Config
 from todoist_gcal_sync.domain import DeletedEvent, Event, EventChanges, SyncTokenExpired, Task
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.state import StateStore
+from todoist_gcal_sync.writes import (
+    DeleteEventForTask,
+    InsertEventForTask,
+    Intent,
+    KeepDateAfterEventDeleted,
+    PatchEventForTask,
+    RemoveDueDateForDeletedEvent,
+    writes_for,
+)
 
 Clock = Callable[[], datetime]
-
-log = logging.getLogger(__name__)
 
 
 def run_cycle(
@@ -37,18 +44,13 @@ def run_cycle(
 
     sync_items = _join(task_changes.tasks, event_changes, store, listing_complete=False)
     context = Context(now=clock(), config=config)
+    writes = writes_for(config, todoist, calendar, store)
     for sync_item in sync_items:
-        _apply(_reconcile(sync_item, context), todoist, calendar, store, config.dry_run)
-
-    if config.dry_run:
-        # Leave tokens and snapshots alone so going live repeats this plan.
-        return
-
-    # Only advanced once every write above has succeeded, so a failed cycle
-    # is retried in full. Our own writes come back in the next listing;
-    # echo suppression against the stored snapshots arrives with the
-    # Calendar → Todoist rules.
-    store.set_sync_tokens(todoist=task_changes.sync_token, calendar=event_changes.sync_token)
+        for intent in _reconcile(sync_item, context):
+            writes.perform(intent)
+    # Only reached once every write above has succeeded, so a failed cycle
+    # is retried in full.
+    writes.commit(todoist_token=task_changes.sync_token, calendar_token=event_changes.sync_token)
 
 
 @dataclass(frozen=True)
@@ -115,39 +117,7 @@ def _join(
     ]
 
 
-@dataclass(frozen=True)
-class InsertEvent:
-    task: Task
-    event: Event
-
-
-@dataclass(frozen=True)
-class PatchEvent:
-    task: Task
-    event: Event
-
-
-@dataclass(frozen=True)
-class DeleteEvent:
-    task_id: str
-    event: Event
-
-
-@dataclass(frozen=True)
-class RemoveDueDate:
-    task_id: str
-    event_id: str
-
-
-@dataclass(frozen=True)
-class ForgetMapping:
-    task_id: str
-
-
-type Step = InsertEvent | PatchEvent | DeleteEvent | RemoveDueDate | ForgetMapping
-
-
-def _reconcile(sync_item: SyncItem, context: Context) -> list[Step]:
+def _reconcile(sync_item: SyncItem, context: Context) -> list[Intent]:
     """Decide the writes that bring the sync item's two sides together."""
     task, event = sync_item.task, sync_item.event
     if isinstance(event, DeletedEvent):
@@ -158,77 +128,29 @@ def _reconcile(sync_item: SyncItem, context: Context) -> list[Step]:
             task.is_deleted or (task.updated_at is not None and task.updated_at > deleted_at)
         )
         if task is None or not changed_later:
-            return [RemoveDueDate(sync_item.task_id, event.id)]
+            return [RemoveDueDateForDeletedEvent(sync_item.task_id, event.id)]
         # The later change wins: the task keeps its date and gets a new event.
-        log.info("event %s was deleted, but task %s changed later and keeps its date", event.id, task.id)
-        return [ForgetMapping(task.id), *_follow_task(task, None, context.config)]
+        return [KeepDateAfterEventDeleted(task.id, event.id), *_follow_task(task, None, context.config)]
     if task is None:
         # The Calendar → Todoist rules for changed events don't exist yet.
         return []
     return _follow_task(task, sync_item.event_snapshot, context.config)
 
 
-def _follow_task(task: Task, event_snapshot: Event | None, config: Config) -> list[Step]:
+def _follow_task(task: Task, event_snapshot: Event | None, config: Config) -> list[Intent]:
     """Make the task's event match the task: insert, patch or delete it.
 
     `event_snapshot` is the task's event as last written, or None if it has none.
     """
     # Check `is_deleted` first: a tombstone's other fields are blanked out.
     if task.is_deleted or (task.due_datetime is None and task.due_date is None):
-        return [] if event_snapshot is None else [DeleteEvent(task.id, event_snapshot)]
+        return [] if event_snapshot is None else [DeleteEventForTask(task.id, event_snapshot)]
     event = _event_for(task, config)
     if event_snapshot is None:
-        return [InsertEvent(task, event)]
+        return [InsertEventForTask(task, event)]
     if _differs(event, event_snapshot):
-        return [PatchEvent(task, replace(event, id=event_snapshot.id))]
+        return [PatchEventForTask(task, replace(event, id=event_snapshot.id))]
     return []
-
-
-def _apply(
-    steps: list[Step], todoist: TodoistPort, calendar: CalendarPort, store: StateStore, dry_run: bool
-) -> None:
-    """Carry out a sync item's writes, or only log them in a dry run.
-
-    Each write is recorded as soon as its side confirms it, so a retry
-    after a failed cycle compares against what was really written and
-    neither repeats nor duplicates it.
-    """
-    for step in steps:
-        match step:
-            case InsertEvent(task, event):
-                if dry_run:
-                    log.info("dry run: would insert event %r at %s for task %s", event.summary, event.start, task.id)
-                    continue
-                store.record_synced(task, calendar.insert_event(event))
-            case PatchEvent(task, event):
-                if dry_run:
-                    log.info(
-                        "dry run: would patch event %s to %r at %s for task %s",
-                        event.id,
-                        event.summary,
-                        event.start,
-                        task.id,
-                    )
-                    continue
-                store.record_synced(task, calendar.patch_event(event))
-            case DeleteEvent(task_id, event):
-                assert event.id is not None
-                if dry_run:
-                    log.info("dry run: would delete event %s (%r) for task %s", event.id, event.summary, task_id)
-                    continue
-                calendar.delete_event(event.id)
-                store.forget_task(task_id)
-            case RemoveDueDate(task_id, event_id):
-                if dry_run:
-                    log.info(
-                        "dry run: would remove the due date of task %s, whose event %s was deleted", task_id, event_id
-                    )
-                    continue
-                todoist.remove_due_date(task_id)
-                store.forget_task(task_id)
-            case ForgetMapping(task_id):
-                if not dry_run:
-                    store.forget_task(task_id)
 
 
 def _event_for(task: Task, config: Config) -> Event:
