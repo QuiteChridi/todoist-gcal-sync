@@ -22,6 +22,19 @@ def task_after_edit(task: Task, listed: Event, synced: Event, config: Config) ->
     return None if after == task else after
 
 
+def new_task_for(event: Event, config: Config) -> Task:
+    """The task for an event the user created, which has none yet. Its id is
+    assigned by Todoist."""
+    content = event.summary.removeprefix(COMPLETED_PREFIX) or "(No title)"
+    task = _rescheduled(Task(id="", content=content), event, config)
+    if task.due_datetime is not None:
+        assert isinstance(event.end, datetime) and isinstance(event.start, datetime)
+        minutes = int((event.end - event.start).total_seconds() // 60)
+        # Todoist has no zero-length tasks.
+        task = replace(task, duration_minutes=minutes if minutes > 0 else None)
+    return task
+
+
 def _rescheduled(task: Task, listed: Event, config: Config) -> Task:
     if not isinstance(listed.start, datetime):
         assert isinstance(listed.start, date)

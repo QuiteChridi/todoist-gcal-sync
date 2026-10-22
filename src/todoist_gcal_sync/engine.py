@@ -22,7 +22,7 @@ from todoist_gcal_sync.domain import (
     SyncTokenExpired,
     Task,
 )
-from todoist_gcal_sync.calendar_edits import task_after_edit
+from todoist_gcal_sync.calendar_edits import new_task_for, task_after_edit
 from todoist_gcal_sync.event_content import (
     Names,
     event_for,
@@ -34,6 +34,7 @@ from todoist_gcal_sync.scope import excluded_project_ids, in_scope
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.state import StateStore
 from todoist_gcal_sync.writes import (
+    CreateTaskForEvent,
     DeleteEventForTask,
     InsertEventForTask,
     InsertHistoryCopy,
@@ -103,6 +104,9 @@ def run_cycle(
         completions=completions,
     )
     writes = writes_for(config, todoist, calendar, store)
+    for event in _created_events(event_changes, store, config, now):
+        task = new_task_for(event, config)
+        writes.perform(CreateTaskForEvent(task, event, lambda t: event_for(t, config, Names())))
     for sync_item in sync_items:
         for intent in _reconcile(sync_item, context):
             writes.perform(intent)
@@ -203,6 +207,23 @@ def _names(todoist: TodoistPort, tasks: list[Task], projects: list[Project]) -> 
     if parents:
         titles |= todoist.task_titles(parents)
     return Names(projects={project.id: project.name for project in projects}, tasks=titles)
+
+
+def _created_events(
+    event_changes: EventChanges, store: StateStore, config: Config, now: datetime
+) -> list[Event]:
+    """The events the user created in the calendar: they carry no task id and
+    no mapping (our own events always carry one), and they are not older than
+    the history window."""
+    mapped = set(store.mappings().values())
+    cutoff = now - timedelta(days=config.history_window_days)
+    return [
+        e
+        for e in event_changes.events
+        if e.todoist_id is None
+        and e.id not in mapped
+        and (e.start >= cutoff if isinstance(e.start, datetime) else e.start >= cutoff.date())
+    ]
 
 
 def _join(

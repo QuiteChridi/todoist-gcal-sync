@@ -4,12 +4,12 @@
 
 **Blocked by:** 11
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] Event deleted → task kept, due date removed, mapping cleared (done in ticket 06)
-- [ ] New timed event → Inbox task with title, datetime and duration; new all-day event → Inbox task with a date only
-- [ ] The created event gets `todoistId` and later cycles treat it as a normal mapped event, with no duplicate task
-- [ ] Adapter coverage for `item_add`
+- [x] New timed event → Inbox task with title, datetime and duration; new all-day event → Inbox task with a date only
+- [x] The created event gets `todoistId` and later cycles treat it as a normal mapped event, with no duplicate task
+- [x] Adapter coverage for `item_add`
 
 ## Comments
 

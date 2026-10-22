@@ -1245,3 +1245,98 @@ def test_description_edit_to_a_completed_event_is_still_overwritten(world: World
 
     [event] = world.calendar.events()
     assert event.description == synced.description
+
+
+# -- creating events in the calendar --
+
+
+def test_a_new_timed_event_creates_an_inbox_task_and_is_mapped(world: World) -> None:
+    created = world.calendar.user_creates_event(
+        summary="Dentist", start=TOMORROW_9, end=TOMORROW_9 + timedelta(minutes=45)
+    )
+
+    world.cycle()
+
+    task = _only_task(world)
+    assert (task.content, task.due_datetime, task.duration_minutes) == ("Dentist", TOMORROW_9, 45)
+    assert task.project_id == "inbox"
+    [event] = world.calendar.events()
+    assert event.id == created.id
+    assert event.todoist_id == task.id
+
+
+def test_a_new_all_day_event_creates_a_date_only_task(world: World) -> None:
+    world.calendar.user_creates_event(summary="Holiday", start=date(2026, 10, 20), end=date(2026, 10, 21))
+
+    world.cycle()
+
+    task = _only_task(world)
+    assert (task.due_date, task.due_datetime) == (date(2026, 10, 20), None)
+
+
+def test_later_cycles_treat_a_created_event_as_a_normal_one(world: World) -> None:
+    world.calendar.user_creates_event(summary="Dentist", start=TOMORROW_9, end=TOMORROW_9 + timedelta(minutes=45))
+    world.cycle()
+    world.cycle()  # Todoist reports the new task; its event gets the full description
+    tasks, events = world.todoist.tasks(), world.calendar.events()
+    world.calendar.writes.clear()
+
+    world.cycle()
+
+    assert world.todoist.tasks() == tasks
+    assert world.calendar.events() == events
+    assert world.calendar.writes == []
+    assert "Project: Inbox" in events[0].description
+
+    world.calendar.user_edits_event(events[0].id or "", summary="Dentist!")
+    world.cycle()
+    assert _only_task(world).content == "Dentist!"
+    assert len(world.todoist.tasks()) == 1
+
+
+def test_a_cycle_that_fails_after_the_task_was_created_is_retried(world: World) -> None:
+    world.calendar.user_creates_event(summary="Dentist", start=TOMORROW_9, end=TOMORROW_9 + timedelta(hours=1))
+    world.calendar.failing_patch_tasks = {"new1"}
+    with pytest.raises(CalendarUnavailable):
+        world.cycle()
+
+    world.calendar.failing_patch_tasks = set()
+    world.cycle()
+
+    assert [e.todoist_id for e in world.calendar.events()] == [_only_task(world).id]
+
+
+def test_dry_run_logs_the_planned_task_creation_and_changes_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    world = World(write_config(tmp_path, "dry_run: true\n"))
+    world.calendar.user_creates_event(summary="Dentist", start=TOMORROW_9, end=TOMORROW_9 + timedelta(hours=1))
+
+    with caplog.at_level(logging.INFO):
+        world.cycle()
+
+    assert "create Inbox task" in caplog.text
+    assert world.todoist.tasks() == []
+    assert [e.todoist_id for e in world.calendar.events()] == [None]
+
+
+def test_a_new_zero_length_event_creates_a_task_without_duration(world: World) -> None:
+    world.calendar.user_creates_event(summary="Ping", start=TOMORROW_9, end=TOMORROW_9)
+
+    world.cycle()
+
+    assert _only_task(world).duration_minutes is None
+
+
+def test_a_new_event_older_than_the_history_window_creates_no_task(world: World) -> None:
+    old = NOW - timedelta(days=31)
+    world.calendar.user_creates_event(summary="Old timed", start=old, end=old + timedelta(hours=1))
+    world.calendar.user_creates_event(
+        summary="Old all-day", start=old.date(), end=old.date() + timedelta(days=1)
+    )
+    recent = NOW - timedelta(days=29)
+    world.calendar.user_creates_event(summary="Recent", start=recent, end=recent + timedelta(hours=1))
+
+    world.cycle()
+
+    assert [t.content for t in world.todoist.tasks()] == ["Recent"]

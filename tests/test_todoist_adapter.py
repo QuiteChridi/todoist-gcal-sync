@@ -444,3 +444,34 @@ def test_the_recurrence_rule_is_read_from_the_due_date() -> None:
     )
 
     assert (task.due_string, task.due_lang) == ("every day", "en")
+
+
+def test_create_task_sends_an_item_add_without_a_project_and_returns_the_new_id() -> None:
+    transport = FakeTransport()
+    transport.answer(_item_add_answer)
+    task = Task(
+        id="", content="Dentist", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC), duration_minutes=45
+    )
+
+    created = TodoistAdapter(transport, timezone="Europe/Vienna").create_task(task)
+
+    [request] = transport.requests
+    assert request.data is not None
+    [command] = json.loads(request.data["commands"])
+    assert command["type"] == "item_add"
+    assert command["args"] == {
+        "content": "Dentist",
+        "due": {"date": "2026-10-18T11:00:00"},
+        "duration": {"amount": 45, "unit": "minute"},
+    }
+    assert created.id == "new-id"
+    assert created.content == "Dentist"
+
+
+def _item_add_answer(request: Request) -> Response:
+    assert request.data is not None
+    [command] = json.loads(request.data["commands"])
+    return Response(
+        200,
+        {"sync_status": {command["uuid"]: "ok"}, "temp_id_mapping": {command["temp_id"]: "new-id"}},
+    )

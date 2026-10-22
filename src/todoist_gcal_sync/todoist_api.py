@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import Any, Self
 from urllib.parse import quote
@@ -96,6 +97,16 @@ class TodoistAdapter:
             titles[task_id] = response.body["content"]
         return titles
 
+    def create_task(self, task: Task) -> Task:
+        args: dict[str, Any] = {"content": task.content}
+        if task.due_datetime is not None or task.due_date is not None:
+            args["due"] = self._due(task)
+        if task.duration_minutes is not None:
+            args["duration"] = {"amount": task.duration_minutes, "unit": "minute"}
+        temp_id = str(uuid.uuid4())
+        body = self._commands([{"type": "item_add", "temp_id": temp_id, "args": args}])
+        return replace(task, id=body["temp_id_mapping"][temp_id], project_id=None)
+
     def edit_task(self, before: Task, after: Task) -> None:
         args: dict[str, Any] = {"id": before.id}
         if after.content != before.content:
@@ -123,8 +134,9 @@ class TodoistAdapter:
     def remove_due_date(self, task_id: str) -> None:
         self._commands([{"type": "item_update", "args": {"id": task_id, "due": None}}])
 
-    def _commands(self, commands: list[dict[str, Any]]) -> None:
-        """Send sync commands; raise `CommandRejected` if any of them fails."""
+    def _commands(self, commands: list[dict[str, Any]]) -> Any:
+        """Send sync commands and return the response; raise
+        `CommandRejected` if any of them fails."""
         commands = [{**command, "uuid": str(uuid.uuid4())} for command in commands]
         url = f"{API}/sync"
         response = self._transport.request("POST", url, data={"commands": json.dumps(commands)})
@@ -135,6 +147,7 @@ class TodoistAdapter:
             status = statuses.get(command["uuid"])
             if status != "ok":
                 raise CommandRejected(command["type"], status)
+        return response.body
 
     def _zone(self) -> ZoneInfo:
         if self._zone_info is None:

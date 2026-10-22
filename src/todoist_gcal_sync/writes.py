@@ -12,7 +12,8 @@ has to make up a result.
 """
 
 import logging
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from todoist_gcal_sync.config import Config
@@ -64,6 +65,28 @@ class UpdateTaskFromEvent:
     def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
         todoist.edit_task(self.before, self.after)
         store.record_synced(self.after, self.event)
+
+
+@dataclass(frozen=True)
+class CreateTaskForEvent:
+    """The user created an event: the Inbox task is created from it, and the
+    event gets the task's id and the content generated for it."""
+
+    task: Task
+    event: Event
+    event_for: Callable[[Task], Event]
+    """The event the created task should have."""
+
+    def describe(self) -> str:
+        return f"create Inbox task {self.task.content!r} for new event {self.event.id}"
+
+    def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        created = todoist.create_task(self.task)
+        # Mapped before the patch, so a retry after a failed patch doesn't
+        # create the task again; the next listing of the task finishes the patch.
+        store.record_synced(created, self.event)
+        patched = calendar.patch_event(replace(self.event_for(created), id=self.event.id))
+        store.record_synced(created, patched)
 
 
 @dataclass(frozen=True)
@@ -130,7 +153,7 @@ class KeepDateAfterEventDeleted:
 
 
 type Intent = (
-    UpdateTaskFromEvent | InsertEventForTask | InsertHistoryCopy | PatchEventForTask | DeleteEventForTask | RemoveDueDateForDeletedEvent | KeepDateAfterEventDeleted
+    CreateTaskForEvent | UpdateTaskFromEvent | InsertEventForTask | InsertHistoryCopy | PatchEventForTask | DeleteEventForTask | RemoveDueDateForDeletedEvent | KeepDateAfterEventDeleted
 )
 
 

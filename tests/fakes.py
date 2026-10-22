@@ -34,6 +34,7 @@ class FakeTodoist:
         self._changed_at: dict[str, int] = {}
         self._projects: dict[str, Project] = {INBOX: Project(INBOX, "Inbox")}
         self._repeat_days: dict[str, int] = {}
+        self._created = 0
         self._completions: list[RecurringCompletion] = []
         self.activity_log_lags = False
         """Whether the activity log leaves out completions, as if it lagged."""
@@ -141,6 +142,17 @@ class FakeTodoist:
         tasks = {t.id: t for t in self.tasks()}
         return {id: tasks[id].content for id in task_ids if id in tasks}
 
+    def create_task(self, task: Task) -> Task:
+        self._created += 1
+        return self.add_task(
+            f"new{self._created}",
+            task.content,
+            due_datetime=task.due_datetime,
+            due_date=task.due_date,
+            duration_minutes=task.duration_minutes,
+            project_id=task.project_id or INBOX,
+        )
+
     def edit_task(self, before: Task, after: Task) -> None:
         current = self._tasks[before.id]
         changes: dict[str, Any] = {
@@ -192,6 +204,12 @@ class FakeCalendar:
     def user_edits_event(self, event_id: str, **changes: Any) -> None:
         """Change fields of an event in the calendar UI, e.g. `description`."""
         self._store(replace(self._events[event_id], **changes))
+
+    def user_creates_event(self, **fields: Any) -> Event:
+        """Create an event in the calendar UI, e.g. `summary`, `start`, `end`."""
+        event = Event(id=f"ui{self._next_id}", **fields)
+        self._next_id += 1
+        return self._store(event)
 
     def user_deletes_event(self, event_id: str) -> None:
         """Delete an event in the calendar UI."""

@@ -30,6 +30,11 @@ class TodoistPort(Protocol):
         are left out."""
         ...
 
+    def create_task(self, task: Task) -> Task:
+        """Add `task` to the Inbox, whatever its `id` and `project_id` say,
+        and return it as stored, with its id."""
+        ...
+
     def edit_task(self, before: Task, after: Task) -> None:
         """Change the task from `before` to `after`: title, due date or
         time, and duration, whichever differ. A recurring task keeps its
