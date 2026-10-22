@@ -71,6 +71,13 @@ class FakeTodoist:
         self._store(task)
         return task
 
+    def complete_task(self, id: str) -> Task:
+        """Complete a task. Like the real API, it keeps its due date."""
+        return self.update_task(id, checked=True, completed_at=self.now)
+
+    def reopen_task(self, id: str) -> Task:
+        return self.update_task(id, checked=False, completed_at=None)
+
     def delete_task(self, id: str) -> None:
         """Delete a task. Like the real API, incremental sync then reports a
         blanked-out tombstone: only `id` and `is_deleted` are meaningful."""
@@ -84,7 +91,17 @@ class FakeTodoist:
     def fetch_changes(self, sync_token: str | None) -> TaskChanges:
         since = -1 if sync_token is None else int(sync_token)
         changed = [t for t in self._tasks.values() if self._changed_at[t.id] > since]
+        if sync_token is None:
+            # Like the real API, a full read lists open tasks only.
+            changed = [t for t in changed if not t.checked]
         return TaskChanges(tasks=changed, sync_token=str(self._version))
+
+    def completed_tasks(self, since: datetime, until: datetime) -> list[Task]:
+        return [
+            t
+            for t in self._tasks.values()
+            if t.checked and t.completed_at is not None and since <= t.completed_at <= until
+        ]
 
     def projects(self) -> list[Project]:
         return list(self._projects.values())

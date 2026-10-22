@@ -16,3 +16,7 @@ exclude_projects: []
 
 # Tasks with this label are never synced.
 exclude_label: nocal
+
+# Days after completion that a task's event is still kept in sync.
+# max 90 days as todoist does not keep a longer history
+history_window_days: 30

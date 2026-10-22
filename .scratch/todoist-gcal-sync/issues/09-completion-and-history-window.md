@@ -4,7 +4,7 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Open task event has no `colorId`; completed task event has `colorId` 10 and a `✓ ` prefix
 - [ ] Reopening the task reverses both

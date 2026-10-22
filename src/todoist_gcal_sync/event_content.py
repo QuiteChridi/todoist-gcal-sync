@@ -14,6 +14,10 @@ from typing import Any
 from todoist_gcal_sync.config import Config
 from todoist_gcal_sync.domain import Event, Task
 
+COMPLETED_PREFIX = "✓ "
+COMPLETED_COLOR_ID = "10"
+"""Basil, the green of completed tasks."""
+
 _ASSIGNED_BY_CALENDAR = frozenset({"id", "etag", "updated"})
 _GENERATED = frozenset({"description", "default_reminders"})
 """Fields written one way from the task. Calendar edits to them are never
@@ -44,11 +48,12 @@ def event_for(task: Task, config: Config, names: Names) -> Event:
         start = task.due_datetime.astimezone(UTC)
         end = start + timedelta(minutes=task.duration_minutes or config.default_duration_minutes)
     return Event(
-        summary=task.content,
+        summary=f"{COMPLETED_PREFIX}{task.content}" if task.checked else task.content,
         start=start,
         end=end,
         description=_description(task, names),
         default_reminders=False,
+        color_id=COMPLETED_COLOR_ID if task.checked else None,
         todoist_id=task.id,
     )
 

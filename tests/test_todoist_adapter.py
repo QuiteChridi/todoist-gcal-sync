@@ -41,6 +41,8 @@ def item(**fields: Any) -> dict[str, Any]:
         "due": None,
         "duration": None,
         "is_deleted": False,
+        "checked": False,
+        "completed_at": None,
         "updated_at": "2026-10-17T08:00:00.000000Z",
     }
     return base | fields
@@ -237,3 +239,52 @@ def test_task_titles_are_fetched_one_by_one_and_tasks_that_are_gone_left_out() -
         ("GET", "https://api.todoist.com/api/v1/tasks/gone"),
     ]
     assert titles == {"t0": "Plan Q4"}
+
+
+def test_completion_is_read_from_the_task() -> None:
+    [task] = TodoistAdapter(answering("todoist/sync_02_after_complete.json"), timezone="UTC").fetch_changes("t").tasks
+
+    assert task.checked
+    assert task.completed_at == datetime(2026, 10, 17, 10, 17, 14, 288710, tzinfo=UTC)
+
+
+def test_completed_tasks_are_read_for_the_given_period() -> None:
+    transport = answering("todoist/completed_by_completion_date.json")
+    since = datetime(2026, 10, 1, 8, 0, tzinfo=UTC)
+    until = datetime(2026, 10, 22, 8, 0, tzinfo=UTC)
+
+    [task] = TodoistAdapter(transport, timezone="UTC").completed_tasks(since, until)
+
+    [request] = transport.requests
+    assert (request.method, request.url) == (
+        "GET",
+        "https://api.todoist.com/api/v1/tasks/completed/by_completion_date",
+    )
+    assert request.params is not None
+    assert request.params["since"] == "2026-10-01T08:00:00Z"
+    assert request.params["until"] == "2026-10-22T08:00:00Z"
+    assert (task.id, task.checked, task.due_date) == ("task-complete", True, date(2026, 10, 18))
+
+
+def test_completed_tasks_are_read_page_by_page() -> None:
+    transport = FakeTransport()
+    transport.respond({"items": [item(id="t1", checked=True)], "next_cursor": "c1"})
+    transport.respond({"items": [item(id="t2", checked=True)], "next_cursor": None})
+
+    tasks = TodoistAdapter(transport, timezone="UTC").completed_tasks(
+        datetime(2026, 10, 1, tzinfo=UTC), datetime(2026, 10, 22, tzinfo=UTC)
+    )
+
+    assert [t.id for t in tasks] == ["t1", "t2"]
+    assert transport.requests[1].params is not None
+    assert transport.requests[1].params["cursor"] == "c1"
+
+
+def test_failing_completed_tasks_request_is_an_error() -> None:
+    transport = FakeTransport()
+    transport.respond({"error": "bad"}, status=400)
+
+    with pytest.raises(ApiError):
+        TodoistAdapter(transport, timezone="UTC").completed_tasks(
+            datetime(2026, 10, 1, tzinfo=UTC), datetime(2026, 10, 22, tzinfo=UTC)
+        )

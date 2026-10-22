@@ -2,7 +2,7 @@
 
 import json
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Self
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -43,6 +43,21 @@ class TodoistAdapter:
             tasks=[_task(item, zone) for item in body["items"]],
             sync_token=body["sync_token"],
         )
+
+    def completed_tasks(self, since: datetime, until: datetime) -> list[Task]:
+        zone = self._zone()
+        url = f"{API}/tasks/completed/by_completion_date"
+        params = {"since": _utc_stamp(since), "until": _utc_stamp(until), "limit": "200"}
+        tasks: list[Task] = []
+        while True:
+            response = self._transport.request("GET", url, params=params)
+            if response.status != 200:
+                raise ApiError("GET", url, response)
+            tasks += [_task(item, zone) for item in response.body["items"]]
+            cursor = response.body.get("next_cursor")
+            if cursor is None:
+                return tasks
+            params = {**params, "cursor": cursor}
 
     def projects(self) -> list[Project]:
         body = self._sync("*", ["projects"])
@@ -103,6 +118,8 @@ def _task(item: Any, zone: ZoneInfo) -> Task:
         labels=tuple(item["labels"]),
         parent_id=item["parent_id"],
         updated_at=_timestamp(item["updated_at"]),
+        checked=item["checked"],
+        completed_at=_timestamp(item["completed_at"]),
         is_deleted=item["is_deleted"],
     )
 
@@ -141,3 +158,7 @@ def _duration_minutes(duration: Any) -> int | None:
 
 def _timestamp(value: str | None) -> datetime | None:
     return None if value is None else datetime.fromisoformat(value)
+
+
+def _utc_stamp(value: datetime) -> str:
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

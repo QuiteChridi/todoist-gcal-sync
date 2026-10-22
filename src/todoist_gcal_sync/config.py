@@ -21,6 +21,9 @@ class Config:
     dry_run: bool = False
     exclude_projects: tuple[str, ...] = ()
     """Names of projects whose tasks are not synced, with their sub-projects."""
+    history_window_days: int = 30
+    """How long completed tasks stay synced. At most 90, the longest period
+    Todoist's completed-tasks endpoint answers for."""
     exclude_label: str = "nocal"
     """Tasks with this label (without the `@`) are not synced."""
 
@@ -33,7 +36,7 @@ def load_config(path: Path) -> Config:
 
     if "calendar_id" in data:
         raise ConfigError(f"{path}: calendar_id has moved to .env as GOOGLE_CALENDAR_ID")
-    unknown = set(data) - {"default_duration_minutes", "interval_minutes", "dry_run", "exclude_projects", "exclude_label"}
+    unknown = set(data) - {"default_duration_minutes", "interval_minutes", "dry_run", "exclude_projects", "exclude_label", "history_window_days"}
     if unknown:
         raise ConfigError(f"{path}: unknown keys: {', '.join(sorted(unknown))}")
 
@@ -45,6 +48,9 @@ def load_config(path: Path) -> Config:
 
     duration = positive_int("default_duration_minutes", 60)
     interval = positive_int("interval_minutes", 2)
+    history_window = positive_int("history_window_days", 30)
+    if history_window > 90:
+        raise ConfigError(f"{path}: history_window_days must be at most 90")
 
     dry_run = data.get("dry_run", False)
     if not isinstance(dry_run, bool):
@@ -69,6 +75,7 @@ def load_config(path: Path) -> Config:
         default_duration_minutes=duration,
         interval_minutes=interval,
         dry_run=dry_run,
+        history_window_days=history_window,
         exclude_projects=names,
         exclude_label=label,
     )

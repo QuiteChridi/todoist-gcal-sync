@@ -1,13 +1,19 @@
 """The interfaces the sync engine uses to reach Todoist and Google Calendar."""
 
+from datetime import datetime
 from typing import Protocol
 
-from todoist_gcal_sync.domain import Event, EventChanges, Project, SyncTokenExpired, TaskChanges
+from todoist_gcal_sync.domain import Event, EventChanges, Project, SyncTokenExpired, Task, TaskChanges
 
 
 class TodoistPort(Protocol):
     def fetch_changes(self, sync_token: str | None) -> TaskChanges:
         """Tasks changed since `sync_token`, or every task when it is None."""
+        ...
+
+    def completed_tasks(self, since: datetime, until: datetime) -> list[Task]:
+        """Tasks completed between `since` and `until`. Occurrences of
+        recurring tasks that were completed are not listed."""
         ...
 
     def projects(self) -> list[Project]:

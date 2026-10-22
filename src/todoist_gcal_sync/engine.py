@@ -10,7 +10,7 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 from todoist_gcal_sync.config import Config
 from todoist_gcal_sync.domain import DeletedEvent, Event, EventChanges, Project, SyncTokenExpired, Task
@@ -36,7 +36,7 @@ from todoist_gcal_sync.writes import (
 
 Clock = Callable[[], datetime]
 
-RULES_VERSION = 1
+RULES_VERSION = 2
 """Bump when a code change should reach tasks that haven't changed: which
 tasks are synced, or what their events contain. The next cycle then reads all
 of Todoist once."""
@@ -49,6 +49,7 @@ def _rules_fingerprint(config: Config) -> str:
         "version": RULES_VERSION,
         "exclude_projects": sorted(config.exclude_projects),
         "exclude_label": config.exclude_label,
+        "history_window_days": config.history_window_days,
         "default_duration_minutes": config.default_duration_minutes,
     }
     return hashlib.sha256(json.dumps(rules, sort_keys=True).encode()).hexdigest()
@@ -66,7 +67,13 @@ def run_cycle(
     # read every task once to apply them to tasks that haven't changed since.
     # A full read is safe: mapped tasks equal their snapshots and cause no writes.
     token = store.sync_token("todoist") if store.rules_fingerprint() == fingerprint else None
+    now = clock()
     task_changes = todoist.fetch_changes(token)
+    if token is None:
+        # A full read lists open tasks only; completed ones within the
+        # history window come from their own endpoint.
+        since = now - timedelta(days=config.history_window_days)
+        task_changes = replace(task_changes, tasks=_newest(task_changes.tasks, todoist.completed_tasks(since, now)))
     event_changes = calendar.list_changes(store.sync_token("calendar"))
     if isinstance(event_changes, SyncTokenExpired):
         # Reconciling a full listing against the mapping arrives with the
@@ -77,7 +84,7 @@ def run_cycle(
     sync_items = _join(task_changes.tasks, event_changes, store, listing_complete=False)
     projects = todoist.projects() if any(not task.is_deleted for task in task_changes.tasks) else []
     context = Context(
-        now=clock(),
+        now=now,
         config=config,
         names=_names(todoist, task_changes.tasks, projects),
         excluded_projects=excluded_project_ids(config, projects) if projects else frozenset(),
@@ -120,6 +127,19 @@ class Context:
     config: Config
     names: Names
     excluded_projects: frozenset[str]
+
+
+def _newest(open_tasks: list[Task], completed: list[Task]) -> list[Task]:
+    """The tasks of both reads, with the more recently updated copy of a task
+    that changed between the two reads."""
+    by_id = {task.id: task for task in open_tasks}
+    for task in completed:
+        listed = by_id.get(task.id)
+        if listed is None or (task.updated_at or datetime.min.replace(tzinfo=UTC)) >= (
+            listed.updated_at or datetime.min.replace(tzinfo=UTC)
+        ):
+            by_id[task.id] = task
+    return list(by_id.values())
 
 
 def _names(todoist: TodoistPort, tasks: list[Task], projects: list[Project]) -> Names:
@@ -176,6 +196,8 @@ def _join(
 
 def _reconcile(sync_item: SyncItem, context: Context) -> list[Intent]:
     """Decide the writes that bring the sync item's two sides together."""
+    if _completed_before_history_window(sync_item, context):
+        return []
     task, event = sync_item.task, sync_item.event
     if isinstance(event, DeletedEvent):
         # Google doesn't always say when an event was deleted; then it was
@@ -201,6 +223,19 @@ def _reconcile(sync_item: SyncItem, context: Context) -> list[Intent]:
             return [PatchEventForTask(sync_item.task_snapshot, snapshot)]
         return []
     return _follow_task(task, snapshot, context, event)
+
+
+def _completed_before_history_window(sync_item: SyncItem, context: Context) -> bool:
+    """Whether the task was completed longer ago than the history window.
+    Its event is history that is no longer synced, whatever changes.
+
+    A deleted task is a tombstone with nothing to tell, so its snapshot
+    says."""
+    task = sync_item.task
+    if task is None or task.is_deleted:
+        task = sync_item.task_snapshot
+    cutoff = context.now - timedelta(days=context.config.history_window_days)
+    return task is not None and task.checked and task.completed_at is not None and task.completed_at < cutoff
 
 
 def _follow_task(

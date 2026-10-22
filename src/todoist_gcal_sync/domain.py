@@ -22,6 +22,9 @@ class Task:
     labels: tuple[str, ...] = ()
     parent_id: str | None = None
     updated_at: datetime | None = None
+    checked: bool = False
+    """Completed. A recurring task stays unchecked when an occurrence is completed."""
+    completed_at: datetime | None = None
     is_deleted: bool = False
     """A deleted task is reported as a tombstone: its other fields are blanked
     out and mean nothing."""
@@ -52,6 +55,8 @@ class Event:
     default_reminders: bool = True
     """Whether the calendar's default notifications apply. The sync turns
     them off and sets none of its own."""
+    color_id: str | None = None
+    """The calendar's color id; None is the calendar's own color."""
     todoist_id: str | None = None
     id: str | None = None
     etag: str | None = None

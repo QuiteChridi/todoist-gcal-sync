@@ -237,6 +237,7 @@ def test_patch_sends_the_fields_to_the_event_and_returns_it_as_stored() -> None:
         "end": {"dateTime": "2026-10-18T07:30:00+00:00", "date": None},
         "description": "",
         "reminders": {"useDefault": True},
+        "colorId": None,
         "extendedProperties": {"private": {"todoistId": "t1"}},
     }
     assert stored.summary == "Write final report"
@@ -328,3 +329,44 @@ def test_event_without_description_or_reminders_is_translated() -> None:
     [event] = changes.events
     assert event.description == ""
     assert event.default_reminders
+
+
+def test_color_is_sent_and_read_back() -> None:
+    transport = FakeTransport()
+    transport.respond(google_event(colorId="10"))
+
+    stored = GoogleCalendarAdapter(transport, CALENDAR_ID).insert_event(
+        Event(summary="✓ Write report", start=date(2026, 10, 18), end=date(2026, 10, 19), color_id="10")
+    )
+
+    [request] = transport.requests
+    assert request.json is not None
+    assert request.json["colorId"] == "10"
+    assert stored.color_id == "10"
+
+
+def test_event_without_color_is_inserted_without_one_and_read_with_none() -> None:
+    transport = FakeTransport()
+    transport.respond(google_event())
+
+    stored = GoogleCalendarAdapter(transport, CALENDAR_ID).insert_event(
+        Event(summary="Write report", start=date(2026, 10, 18), end=date(2026, 10, 19))
+    )
+
+    [request] = transport.requests
+    assert request.json is not None
+    assert "colorId" not in request.json
+    assert stored.color_id is None
+
+
+def test_patching_to_no_color_clears_the_stored_color() -> None:
+    transport = FakeTransport()
+    transport.respond(google_event())
+
+    GoogleCalendarAdapter(transport, CALENDAR_ID).patch_event(
+        Event(summary="Write report", start=date(2026, 10, 18), end=date(2026, 10, 19), id="evt1")
+    )
+
+    [request] = transport.requests
+    assert request.json is not None
+    assert request.json["colorId"] is None

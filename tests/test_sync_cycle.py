@@ -1,6 +1,6 @@
 import logging
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -22,9 +22,11 @@ class World:
         self.todoist = FakeTodoist(now=NOW)
         self.calendar = FakeCalendar(now=NOW)
         self.store = StateStore.open(":memory:")
+        self.now = NOW
+        """The cycle's clock; tests move it to age history."""
 
     def cycle(self) -> None:
-        run_cycle(self.todoist, self.calendar, self.store, self.config, clock=lambda: NOW)
+        run_cycle(self.todoist, self.calendar, self.store, self.config, clock=lambda: self.now)
 
 
 def write_config(tmp_path: Path, body: str) -> Config:
@@ -769,3 +771,137 @@ def test_exclude_label_matches_regardless_of_case(world: World) -> None:
     world.cycle()
 
     assert world.calendar.events() == []
+
+
+# -- completion color and the history window --
+
+
+def test_completing_a_task_makes_its_event_green_with_a_check_prefix(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    [open_event] = world.calendar.events()
+    assert open_event.color_id is None
+    assert open_event.summary == "Write report"
+
+    world.todoist.complete_task("t1")
+    world.cycle()
+
+    [done_event] = world.calendar.events()
+    assert done_event.id == open_event.id
+    assert done_event.color_id == "10"
+    assert done_event.summary == "✓ Write report"
+
+
+def test_reopening_a_task_takes_the_color_and_prefix_away(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    world.todoist.complete_task("t1")
+    world.cycle()
+
+    world.todoist.reopen_task("t1")
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.color_id is None
+    assert event.summary == "Write report"
+
+
+def test_a_completed_task_is_stable_across_cycles(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.todoist.complete_task("t1")
+    world.cycle()
+    world.calendar.writes.clear()
+
+    world.cycle()
+
+    assert world.calendar.writes == []
+
+
+def test_completing_a_task_that_was_overdue_for_longer_than_the_window_still_turns_it_green(
+    world: World,
+) -> None:
+    world.todoist.add_task("t1", "Old chore", due_date=date(2026, 8, 1))
+    world.cycle()
+
+    world.todoist.complete_task("t1")
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.color_id == "10"
+
+
+def test_a_task_completed_longer_ago_than_the_window_is_left_alone(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    world.calendar.writes.clear()
+
+    world.todoist.now = NOW - timedelta(days=40)
+    world.todoist.complete_task("t1")
+    world.cycle()
+
+    assert world.calendar.writes == []
+    [event] = world.calendar.events()
+    assert event.summary == "Write report"
+
+
+def test_events_that_aged_out_of_the_window_are_not_reprocessed_or_deleted(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.todoist.complete_task("t1")
+    world.cycle()
+    [event] = world.calendar.events()
+    world.now = NOW + timedelta(days=40)
+    world.calendar.writes.clear()
+
+    world.calendar.user_edits_event(event.id or "", description="my notes")
+    world.cycle()
+    assert [e.description for e in world.calendar.events()] == ["my notes"]
+
+    world.calendar.user_deletes_event(event.id or "")
+    world.cycle()
+    assert world.calendar.writes == []
+    assert world.todoist.tasks()[0].due_datetime == TOMORROW_9
+
+
+def test_a_full_read_also_syncs_tasks_completed_within_the_window(world: World) -> None:
+    world.todoist.now = NOW - timedelta(days=5)
+    world.todoist.add_task("recent", "Recent", due_datetime=TOMORROW_9)
+    world.todoist.complete_task("recent")
+    world.todoist.now = NOW - timedelta(days=40)
+    world.todoist.add_task("old", "Old", due_datetime=TOMORROW_9)
+    world.todoist.complete_task("old")
+
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert (event.todoist_id, event.color_id, event.summary) == ("recent", "10", "✓ Recent")
+
+
+def test_the_history_window_is_configurable_and_changing_it_reaches_older_completions(tmp_path: Path) -> None:
+    world = World(write_config(tmp_path, "history_window_days: 7\n"))
+    world.todoist.now = NOW - timedelta(days=20)
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.todoist.complete_task("t1")
+    world.cycle()
+    assert world.calendar.events() == []
+
+    world.config = replace(world.config, history_window_days=30)
+    world.cycle()
+
+    assert [e.todoist_id for e in world.calendar.events()] == ["t1"]
+
+
+def test_a_task_reopened_between_the_two_reads_of_a_full_read_stays_open(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.todoist.complete_task("t1")
+    open_read = world.todoist.fetch_changes
+    completed_read = world.todoist.completed_tasks
+    stale = completed_read(NOW - timedelta(days=30), NOW)
+    world.todoist.now = NOW + timedelta(minutes=1)
+    world.todoist.reopen_task("t1")
+    world.todoist.completed_tasks = lambda since, until: stale  # type: ignore[method-assign]
+    assert open_read(None).tasks[0].checked is False
+
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.summary == "Write report"
