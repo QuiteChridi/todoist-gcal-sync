@@ -19,6 +19,10 @@ class Config:
     default_duration_minutes: int = 60
     interval_minutes: int = 2
     dry_run: bool = False
+    exclude_projects: tuple[str, ...] = ()
+    """Names of projects whose tasks are not synced, with their sub-projects."""
+    exclude_label: str = "nocal"
+    """Tasks with this label (without the `@`) are not synced."""
 
 
 def load_config(path: Path) -> Config:
@@ -29,7 +33,7 @@ def load_config(path: Path) -> Config:
 
     if "calendar_id" in data:
         raise ConfigError(f"{path}: calendar_id has moved to .env as GOOGLE_CALENDAR_ID")
-    unknown = set(data) - {"default_duration_minutes", "interval_minutes", "dry_run"}
+    unknown = set(data) - {"default_duration_minutes", "interval_minutes", "dry_run", "exclude_projects", "exclude_label"}
     if unknown:
         raise ConfigError(f"{path}: unknown keys: {', '.join(sorted(unknown))}")
 
@@ -46,10 +50,27 @@ def load_config(path: Path) -> Config:
     if not isinstance(dry_run, bool):
         raise ConfigError(f"{path}: dry_run must be true or false")
 
+    exclude_projects = data.get("exclude_projects", [])
+    if not isinstance(exclude_projects, list) or not all(
+        isinstance(name, str) and name for name in exclude_projects  # pyright: ignore[reportUnknownVariableType]
+    ):
+        raise ConfigError(f"{path}: exclude_projects must be a list of project names")
+    names = tuple(str(name) for name in exclude_projects)  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+    if any(name.casefold() == "inbox" for name in names):
+        raise ConfigError(f"{path}: Inbox can't be excluded; give tasks the exclude label instead")
+
+    label = data.get("exclude_label", "nocal")
+    if isinstance(label, str):
+        label = label.strip().removeprefix("@")
+    if not isinstance(label, str) or not label or " " in label:
+        raise ConfigError(f"{path}: exclude_label must be a label name")
+
     return Config(
         default_duration_minutes=duration,
         interval_minutes=interval,
         dry_run=dry_run,
+        exclude_projects=names,
+        exclude_label=label,
     )
 
 

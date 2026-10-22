@@ -6,12 +6,14 @@ and hands them to the write module before moving on to the next. The rules
 never write and never know whether the cycle is a dry run.
 """
 
+import hashlib
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 
 from todoist_gcal_sync.config import Config
-from todoist_gcal_sync.domain import DeletedEvent, Event, EventChanges, SyncTokenExpired, Task
+from todoist_gcal_sync.domain import DeletedEvent, Event, EventChanges, Project, SyncTokenExpired, Task
 from todoist_gcal_sync.event_content import (
     Names,
     event_for,
@@ -19,6 +21,7 @@ from todoist_gcal_sync.event_content import (
     needs_patch,
     only_generated_edited,
 )
+from todoist_gcal_sync.scope import excluded_project_ids, in_scope
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.state import StateStore
 from todoist_gcal_sync.writes import (
@@ -33,6 +36,23 @@ from todoist_gcal_sync.writes import (
 
 Clock = Callable[[], datetime]
 
+RULES_VERSION = 1
+"""Bump when a code change should reach tasks that haven't changed: which
+tasks are synced, or what their events contain. The next cycle then reads all
+of Todoist once."""
+
+
+def _rules_fingerprint(config: Config) -> str:
+    """Identifies the rules that decide which events exist and what they
+    contain: the code's version and the config that feeds them."""
+    rules = {
+        "version": RULES_VERSION,
+        "exclude_projects": sorted(config.exclude_projects),
+        "exclude_label": config.exclude_label,
+        "default_duration_minutes": config.default_duration_minutes,
+    }
+    return hashlib.sha256(json.dumps(rules, sort_keys=True).encode()).hexdigest()
+
 
 def run_cycle(
     todoist: TodoistPort,
@@ -41,7 +61,12 @@ def run_cycle(
     config: Config,
     clock: Clock,
 ) -> None:
-    task_changes = todoist.fetch_changes(store.sync_token("todoist"))
+    fingerprint = _rules_fingerprint(config)
+    # Incremental sync only reports changed tasks, so when the rules changed,
+    # read every task once to apply them to tasks that haven't changed since.
+    # A full read is safe: mapped tasks equal their snapshots and cause no writes.
+    token = store.sync_token("todoist") if store.rules_fingerprint() == fingerprint else None
+    task_changes = todoist.fetch_changes(token)
     event_changes = calendar.list_changes(store.sync_token("calendar"))
     if isinstance(event_changes, SyncTokenExpired):
         # Reconciling a full listing against the mapping arrives with the
@@ -50,14 +75,24 @@ def run_cycle(
         assert not isinstance(event_changes, SyncTokenExpired)
 
     sync_items = _join(task_changes.tasks, event_changes, store, listing_complete=False)
-    context = Context(now=clock(), config=config, names=_names(todoist, task_changes.tasks))
+    projects = todoist.projects() if any(not task.is_deleted for task in task_changes.tasks) else []
+    context = Context(
+        now=clock(),
+        config=config,
+        names=_names(todoist, task_changes.tasks, projects),
+        excluded_projects=excluded_project_ids(config, projects) if projects else frozenset(),
+    )
     writes = writes_for(config, todoist, calendar, store)
     for sync_item in sync_items:
         for intent in _reconcile(sync_item, context):
             writes.perform(intent)
     # Only reached once every write above has succeeded, so a failed cycle
     # is retried in full.
-    writes.commit(todoist_token=task_changes.sync_token, calendar_token=event_changes.sync_token)
+    writes.commit(
+        todoist_token=task_changes.sync_token,
+        calendar_token=event_changes.sync_token,
+        rules_fingerprint=fingerprint,
+    )
 
 
 @dataclass(frozen=True)
@@ -84,9 +119,10 @@ class Context:
     now: datetime
     config: Config
     names: Names
+    excluded_projects: frozenset[str]
 
 
-def _names(todoist: TodoistPort, tasks: list[Task]) -> Names:
+def _names(todoist: TodoistPort, tasks: list[Task], projects: list[Project]) -> Names:
     """The project names, and the titles of the changed tasks and their
     parents. Only asks Todoist when a task changed."""
     open_tasks = [task for task in tasks if not task.is_deleted]
@@ -96,7 +132,7 @@ def _names(todoist: TodoistPort, tasks: list[Task]) -> Names:
     parents = sorted({task.parent_id for task in open_tasks if task.parent_id is not None} - titles.keys())
     if parents:
         titles |= todoist.task_titles(parents)
-    return Names(projects={project.id: project.name for project in todoist.projects()}, tasks=titles)
+    return Names(projects={project.id: project.name for project in projects}, tasks=titles)
 
 
 def _join(
@@ -176,7 +212,11 @@ def _follow_task(
     none. `listed` is the event as the calendar lists it, if it changed.
     """
     # Check `is_deleted` first: a tombstone's other fields are blanked out.
-    if task.is_deleted or (task.due_datetime is None and task.due_date is None):
+    if (
+        task.is_deleted
+        or (task.due_datetime is None and task.due_date is None)
+        or not in_scope(task, context.config, context.excluded_projects)
+    ):
         return [] if event_snapshot is None else [DeleteEventForTask(task.id, event_snapshot)]
     event = event_for(task, context.config, context.names)
     if event_snapshot is None:

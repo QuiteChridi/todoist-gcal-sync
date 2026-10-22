@@ -46,7 +46,7 @@ class TodoistAdapter:
 
     def projects(self) -> list[Project]:
         body = self._sync("*", ["projects"])
-        return [Project(p["id"], p["name"]) for p in body["projects"] if not p["is_deleted"]]
+        return [Project(p["id"], p["name"], p.get("parent_id")) for p in body["projects"] if not p["is_deleted"]]
 
     def task_titles(self, task_ids: list[str]) -> dict[str, str]:
         titles: dict[str, str] = {}

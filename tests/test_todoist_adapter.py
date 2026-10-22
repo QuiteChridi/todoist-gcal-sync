@@ -206,6 +206,7 @@ def test_projects_are_read_in_full() -> None:
             "projects": [
                 {"id": "inbox", "name": "Inbox", "inbox_project": True, "parent_id": None, "is_deleted": False},
                 {"id": "work", "name": "Work", "parent_id": None, "is_deleted": False},
+                {"id": "q4", "name": "Q4", "parent_id": "work", "is_deleted": False},
             ],
             "sync_token": "p",
         }
@@ -217,7 +218,11 @@ def test_projects_are_read_in_full() -> None:
     assert request.data is not None
     assert request.data["sync_token"] == "*"
     assert json.loads(request.data["resource_types"]) == ["projects"]
-    assert projects == [Project("inbox", "Inbox"), Project("work", "Work")]
+    assert projects == [
+        Project("inbox", "Inbox"),
+        Project("work", "Work"),
+        Project("q4", "Q4", parent_id="work"),
+    ]
 
 
 def test_task_titles_are_fetched_one_by_one_and_tasks_that_are_gone_left_out() -> None:

@@ -35,8 +35,8 @@ class FakeTodoist:
 
     # -- what the user does in Todoist --
 
-    def add_project(self, id: str, name: str) -> None:
-        self._projects[id] = Project(id, name)
+    def add_project(self, id: str, name: str, parent_id: str | None = None) -> None:
+        self._projects[id] = Project(id, name, parent_id)
 
     def add_task(
         self,

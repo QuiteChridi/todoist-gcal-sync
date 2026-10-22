@@ -6,7 +6,7 @@ Changing what is in scope must also reach tasks that haven't changed since. Incr
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Tasks in excluded projects and their sub-projects (at any depth) produce no events
 - [ ] Unknown excluded project name → warning logged, sync continues

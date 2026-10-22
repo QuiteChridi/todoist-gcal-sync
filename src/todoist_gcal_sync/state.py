@@ -14,6 +14,10 @@ CREATE TABLE IF NOT EXISTS sync_tokens (
     side  TEXT PRIMARY KEY,
     token TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS rules (
+    id          INTEGER PRIMARY KEY CHECK (id = 1),
+    fingerprint TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS mappings (
     task_id  TEXT PRIMARY KEY,
     event_id TEXT NOT NULL UNIQUE
@@ -42,8 +46,14 @@ class StateStore:
         row = self._conn.execute("SELECT token FROM sync_tokens WHERE side = ?", (side,)).fetchone()
         return None if row is None else row[0]
 
-    def set_sync_tokens(self, todoist: str, calendar: str) -> None:
+    def rules_fingerprint(self) -> str | None:
+        """The fingerprint of the rules the sync tokens were advanced under."""
+        row = self._conn.execute("SELECT fingerprint FROM rules").fetchone()
+        return None if row is None else row[0]
+
+    def set_sync_tokens(self, todoist: str, calendar: str, rules_fingerprint: str) -> None:
         with self._conn:
+            self._conn.execute("INSERT OR REPLACE INTO rules (id, fingerprint) VALUES (1, ?)", (rules_fingerprint,))
             self._conn.executemany(
                 "INSERT OR REPLACE INTO sync_tokens (side, token) VALUES (?, ?)",
                 [("todoist", todoist), ("calendar", calendar)],

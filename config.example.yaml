@@ -9,3 +9,10 @@ interval_minutes: 1
 
 # Log planned writes without making them.
 dry_run: true
+
+# Projects whose tasks are not synced, with all their sub-projects. Inbox
+# can't be listed here.
+exclude_projects: []
+
+# Tasks with this label are never synced.
+exclude_label: nocal

@@ -650,3 +650,122 @@ def test_description_edit_is_overwritten_when_the_task_changed_without_touching_
 
     [event] = world.calendar.events()
     assert event.description == synced.description
+
+
+# -- scope: excluded projects and the exclude label --
+
+TOMORROW_9 = datetime(2026, 10, 18, 9, 0, tzinfo=UTC)
+
+
+def test_tasks_in_excluded_projects_and_their_sub_projects_get_no_events(tmp_path: Path) -> None:
+    world = World(write_config(tmp_path, "exclude_projects: [Private]\n"))
+    world.todoist.add_project("p", "Private")
+    world.todoist.add_project("p1", "Diary", parent_id="p")
+    world.todoist.add_project("p2", "Year", parent_id="p1")
+    world.todoist.add_project("w", "Work")
+    for id, project in [("a", "p"), ("b", "p1"), ("c", "p2"), ("d", "w")]:
+        world.todoist.add_task(id, id, due_datetime=TOMORROW_9, project_id=project)
+
+    world.cycle()
+
+    assert [e.todoist_id for e in world.calendar.events()] == ["d"]
+
+
+def test_unknown_excluded_project_name_is_logged_and_the_sync_continues(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    world = World(write_config(tmp_path, "exclude_projects: [Nope]\n"))
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+
+    with caplog.at_level(logging.WARNING):
+        world.cycle()
+
+    assert "Nope" in caplog.text
+    assert [e.todoist_id for e in world.calendar.events()] == ["t1"]
+
+
+def test_task_with_the_exclude_label_gets_no_event(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, labels=("nocal",))
+
+    world.cycle()
+
+    assert world.calendar.events() == []
+
+
+def test_adding_and_removing_the_exclude_label_deletes_and_recreates_the_event(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+
+    world.todoist.update_task("t1", labels=("nocal",))
+    world.cycle()
+    assert world.calendar.events() == []
+
+    world.todoist.update_task("t1", labels=())
+    world.cycle()
+    assert [e.todoist_id for e in world.calendar.events()] == ["t1"]
+
+
+def test_moving_a_task_into_and_out_of_an_excluded_project(tmp_path: Path) -> None:
+    world = World(write_config(tmp_path, "exclude_projects: [Private]\n"))
+    world.todoist.add_project("p", "Private")
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+
+    world.todoist.update_task("t1", project_id="p")
+    world.cycle()
+    assert world.calendar.events() == []
+
+    world.todoist.update_task("t1", project_id="inbox")
+    world.cycle()
+    assert [e.todoist_id for e in world.calendar.events()] == ["t1"]
+
+
+def test_changing_the_exclude_list_reaches_tasks_that_did_not_change(tmp_path: Path) -> None:
+    world = World(write_config(tmp_path, ""))
+    world.todoist.add_project("p", "Private")
+    world.todoist.add_project("w", "Work")
+    world.todoist.add_task("a", "a", due_datetime=TOMORROW_9, project_id="p")
+    world.todoist.add_task("b", "b", due_datetime=TOMORROW_9, project_id="w")
+    world.cycle()
+    world.calendar.writes.clear()
+
+    world.config = replace(world.config, exclude_projects=("Private",))
+    world.cycle()
+    assert [e.todoist_id for e in world.calendar.events()] == ["b"]
+    assert world.calendar.writes == [("delete", "evt1")]
+
+    world.calendar.writes.clear()
+    world.config = replace(world.config, exclude_projects=())
+    world.cycle()
+    assert sorted(e.todoist_id or "" for e in world.calendar.events()) == ["a", "b"]
+    assert [kind for kind, _ in world.calendar.writes] == ["insert"]
+
+
+def test_changing_the_exclude_label_reaches_tasks_that_did_not_change(world: World) -> None:
+    world.todoist.add_task("a", "a", due_datetime=TOMORROW_9, labels=("private",))
+    world.cycle()
+
+    world.config = replace(world.config, exclude_label="private")
+    world.cycle()
+
+    assert world.calendar.events() == []
+
+
+def test_an_unchanged_scope_does_not_read_all_of_todoist_again(world: World) -> None:
+    world.todoist.add_task("a", "a", due_datetime=TOMORROW_9)
+    world.cycle()
+    tokens: list[str | None] = []
+    original = world.todoist.fetch_changes
+    world.todoist.fetch_changes = lambda token: (tokens.append(token), original(token))[1]  # type: ignore[method-assign]
+
+    world.cycle()
+
+    assert tokens[0] is not None
+
+
+def test_exclude_label_matches_regardless_of_case(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, labels=("NoCal",))
+
+    world.cycle()
+
+    assert world.calendar.events() == []

@@ -33,6 +33,7 @@ class Project:
 
     id: str
     name: str
+    parent_id: str | None = None
 
 
 @dataclass(frozen=True)
