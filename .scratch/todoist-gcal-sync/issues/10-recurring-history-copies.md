@@ -11,3 +11,7 @@
 - [ ] Detection works through activity, and also through a due date that advanced while `checked` stayed false, with no duplicate history copy when both signals appear
 - [ ] History copies are marked as such and stored in the state store
 - [ ] History copies follow the history window
+
+## Comments
+
+**2026-10-22 (agent):** Decided with the user in the architecture review (see 06a): history copies belong to their task's sync item, not to separate items. This ticket adds them to the sync item and changes the mapping from one event per task to event → (task, live or history copy).
