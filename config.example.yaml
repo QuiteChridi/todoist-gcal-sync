@@ -11,7 +11,14 @@ interval_minutes: 1
 dry_run: true
 
 # Projects whose tasks are not synced, with all their sub-projects. Inbox
-# can't be listed here.
+# can't be listed here. Names must match exactly, including case. Quoting a
+# name is optional, even with spaces, but needed if it starts with a special
+# character or contains ": " or " #". For example:
+#
+# exclude_projects:
+#   - Work
+#   - Side Projects
+#   - "Reading: Books"
 exclude_projects: []
 
 # Tasks with this label are never synced.
