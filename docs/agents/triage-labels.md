@@ -9,9 +9,8 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 | `ready-for-agent`          | `ready-for-agent`    | Fully specified, ready for an AFK agent  |
 | `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
 | `wontfix`                  | `wontfix`            | Will not be actioned                     |
-| —                          | `done`               | Implemented, verified and committed      |
 
-`done` is a repo-local addition with no mattpocock/skills role: set it when a ticket's work is finished.
+Finished work has no label: close the issue as completed (`gh issue close <n> --reason completed`).
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 
