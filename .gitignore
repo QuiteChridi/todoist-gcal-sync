@@ -13,3 +13,7 @@ secrets/
 config.yaml
 # Local Compose overrides, e.g. a .env and key outside the repo
 compose.override.yaml
+# Personal editor, agent and devcontainer setup, and local scratch files
+.idea/
+.ai/
+.devcontainer/
