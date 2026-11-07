@@ -186,7 +186,7 @@ Secrets and account details live in `.env`, sync behavior in `config.yaml`. Both
 
 **Service-account key**
 
-The key is not configured in `.env`. Docker Compose mounts `secrets/service-account.json` into the container. Local runs read the same file relative to the working directory. To use a key stored elsewhere, pass `--key-file PATH` to `todoist_gcal_sync.runner` or `todoist_gcal_sync.dry_run`.
+Docker Compose mounts `secrets/service-account.json` into the container. Local runs read the same file relative to the working directory. To use a key stored elsewhere, pass `--key-file PATH` to `todoist_gcal_sync.runner` or `todoist_gcal_sync.dry_run`.
 
 **`config.yaml`**
 
@@ -206,6 +206,8 @@ The key is not configured in `.env`. Docker Compose mounts `secrets/service-acco
 ```sh
 git pull && docker compose up -d --build
 ```
+
+Before updating, check [`CHANGELOG.md`](CHANGELOG.md) for changes marked **Operator action** that you have to make in `config.yaml` or `.env`. The service logs its version at startup (`starting v…`), so `docker compose logs` shows which one is running.
 
 The SQLite state (task ↔ event mapping, snapshots and sync tokens) lives on the `state` named volume, mounted at `/data`. It survives rebuilds, restarts and `docker compose down`. Only `docker compose down -v` deletes it.
 

@@ -4,11 +4,11 @@ __pycache__/
 .pytest_cache/
 *.sqlite
 *.db
-# Google service-account keys (secrets/service-account.json, or pass --key-file).
-# Downloaded keys are named <project>-<hash>.json, so ignore JSON at the root.
+# Google service-account keys
 secrets/
 *service-account*.json
-/*.json
+# Safety Fallback for keys mistakenly copied into the repo root
+ /*.json
 # Local config (project names once the exclude list exists); config.example.yaml is the template
 config.yaml
 # Local Compose overrides, e.g. a .env and key outside the repo
