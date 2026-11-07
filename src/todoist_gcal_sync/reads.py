@@ -75,7 +75,10 @@ class SyncItem:
     def history_occurrences(self) -> frozenset[str]:
         """The occurrences that already have a history copy."""
         return frozenset(
-            [*(listed.copy.occurrence for listed in self.history_copies), *(c.occurrence for c in self.adopted_copies)]
+            [
+                *(listed.copy.occurrence for listed in self.history_copies),
+                *(c.occurrence for c in self.adopted_copies),
+            ]
         )
 
 
@@ -112,7 +115,9 @@ class Observation:
     commit: Commit
 
 
-def observe(todoist: TodoistPort, calendar: CalendarPort, store: StateStore, config: Config, now: datetime) -> Observation:
+def observe(
+    todoist: TodoistPort, calendar: CalendarPort, store: StateStore, config: Config, now: datetime
+) -> Observation:
     """Read the cycle's changes from both sides and the state store."""
     fingerprint = _rules_fingerprint(config)
     # Incremental sync only reports changed tasks, so when the rules changed,
@@ -125,7 +130,9 @@ def observe(todoist: TodoistPort, calendar: CalendarPort, store: StateStore, con
         # A full read lists open tasks only; completed ones within the
         # history window come from their own endpoint.
         since = now - timedelta(days=config.history_window_days)
-        task_changes = replace(task_changes, tasks=_newest(task_changes.tasks, todoist.completed_tasks(since, now)))
+        task_changes = replace(
+            task_changes, tasks=_newest(task_changes.tasks, todoist.completed_tasks(since, now))
+        )
     event_changes = calendar.list_changes(store.sync_token("calendar"))
     full_listing = isinstance(event_changes, SyncTokenExpired)
     if full_listing:
@@ -153,7 +160,8 @@ def observe(todoist: TodoistPort, calendar: CalendarPort, store: StateStore, con
         now=now,
         config=config,
         content=EventContent(
-            config, _names(todoist, task_changes.tasks, sync_items, projects) if needs_names else Names()
+            config,
+            _names(todoist, task_changes.tasks, sync_items, projects) if needs_names else Names(),
         ),
         excluded_projects=excluded_project_ids(config, projects) if needs_names else frozenset(),
         rules_changed=rules_changed,
@@ -274,7 +282,11 @@ def _join(
             adopted_copies.setdefault(event.todoist_id, []).append(
                 adopted_history_copy(config, event, completed_at=event.updated or now)
             )
-        elif event.todoist_id in changed_tasks and event.todoist_id not in synced and event.todoist_id not in adopted:
+        elif (
+            event.todoist_id in changed_tasks
+            and event.todoist_id not in synced
+            and event.todoist_id not in adopted
+        ):
             # A live event is adopted only for a task read this cycle and
             # without an event of its own: a full read has every task, and a
             # retried cycle reads again the tasks that it didn't finish.
@@ -299,14 +311,18 @@ def _join(
 
     copies_of: dict[str, list[ListedCopy]] = {}
     for copy in copies:
-        copies_of.setdefault(copy.task_id, []).append(ListedCopy(copy, copy_edits.get(copy.event.id or "")))
+        copies_of.setdefault(copy.task_id, []).append(
+            ListedCopy(copy, copy_edits.get(copy.event.id or ""))
+        )
 
     def sync_item(task_id: str) -> SyncItem:
         if task_id in adopted:
             task_snapshot, event_snapshot = changed_tasks[task_id], adopted[task_id]
         else:
             stored = synced.get(task_id)
-            task_snapshot, event_snapshot = (None, None) if stored is None else (stored.task, stored.event)
+            task_snapshot, event_snapshot = (
+                (None, None) if stored is None else (stored.task, stored.event)
+            )
         return SyncItem(
             task_id=task_id,
             task=changed_tasks.get(task_id),
@@ -329,7 +345,10 @@ def _join(
         ]
     )
     return [
-        *(SyncItem(task_id=None, task=None, task_snapshot=None, event=event, event_snapshot=None) for event in created),
+        *(
+            SyncItem(task_id=None, task=None, task_snapshot=None, event=event, event_snapshot=None)
+            for event in created
+        ),
         *(sync_item(task_id) for task_id in task_ids),
     ]
 
@@ -349,12 +368,16 @@ def _needs_names(item: SyncItem) -> bool:
     return item.task_id is None or _named_task(item) is not None
 
 
-def _names(todoist: TodoistPort, tasks: list[Task], sync_items: list[SyncItem], projects: list[Project]) -> Names:
+def _names(
+    todoist: TodoistPort, tasks: list[Task], sync_items: list[SyncItem], projects: list[Project]
+) -> Names:
     """The project names, and the titles of the changed tasks and of the
     parents of the changed sync items' tasks."""
     titles = {task.id: task.content for task in tasks if not task.is_deleted}
     named = [task for item in sync_items if (task := _named_task(item)) is not None]
-    parents = sorted({task.parent_id for task in named if task.parent_id is not None} - titles.keys())
+    parents = sorted(
+        {task.parent_id for task in named if task.parent_id is not None} - titles.keys()
+    )
     if parents:
         titles |= todoist.task_titles(parents)
     return Names(projects={project.id: project.name for project in projects}, tasks=titles)

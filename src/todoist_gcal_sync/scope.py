@@ -28,4 +28,6 @@ def excluded_project_ids(config: Config, projects: Iterable[Project]) -> frozens
 
 def in_scope(task: Task, config: Config, excluded_projects: frozenset[str]) -> bool:
     exclude_label = config.exclude_label.casefold()  # Todoist label names are case-insensitive
-    return task.project_id not in excluded_projects and all(label.casefold() != exclude_label for label in task.labels)
+    return task.project_id not in excluded_projects and all(
+        label.casefold() != exclude_label for label in task.labels
+    )

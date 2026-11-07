@@ -25,12 +25,17 @@ def test_snapshots_come_back_as_they_were_recorded() -> None:
         updated=datetime(2026, 10, 17, 8, 0, 1, tzinfo=UTC),
     )
     all_day_task = Task("t2", "Pay rent", due_date=date(2026, 10, 18))
-    all_day_event = Event(summary="Pay rent", start=date(2026, 10, 18), end=date(2026, 10, 19), id="evt2")
+    all_day_event = Event(
+        summary="Pay rent", start=date(2026, 10, 18), end=date(2026, 10, 19), id="evt2"
+    )
 
     store.record_synced(timed_task, timed_event)
     store.record_synced(all_day_task, all_day_event)
 
-    assert store.synced() == {"t1": Synced(timed_task, timed_event), "t2": Synced(all_day_task, all_day_event)}
+    assert store.synced() == {
+        "t1": Synced(timed_task, timed_event),
+        "t2": Synced(all_day_task, all_day_event),
+    }
     assert type(store.synced()["t2"].event.start) is date
 
 
@@ -71,23 +76,37 @@ def test_history_copies_of_an_older_store_get_their_title_and_completion() -> No
         id="evt9",
         updated=written,
     )
-    conn.execute("INSERT INTO history_copies VALUES ('evt9', 't1', '2026-10-18', ?)", (snapshot.dumps(event),))
+    conn.execute(
+        "INSERT INTO history_copies VALUES ('evt9', 't1', '2026-10-18', ?)",
+        (snapshot.dumps(event),),
+    )
     conn.commit()
 
     store = StateStore(conn)
 
-    assert store.history_copies() == [HistoryCopy("t1", "2026-10-18", event, "Water plants", written)]
+    assert store.history_copies() == [
+        HistoryCopy("t1", "2026-10-18", event, "Water plants", written)
+    ]
 
 
 def test_history_copies_outlive_the_tasks_live_event() -> None:
     store = StateStore.open(":memory:")
     task = Task("t1", "Water plants", due_date=date(2026, 10, 19))
-    store.record_synced(task, Event(summary="Water plants", start=date(2026, 10, 19), end=date(2026, 10, 20), id="evt1"))
+    store.record_synced(
+        task,
+        Event(summary="Water plants", start=date(2026, 10, 19), end=date(2026, 10, 20), id="evt1"),
+    )
     store.record_history_copy(
         HistoryCopy(
             "t1",
             "2026-10-18",
-            Event(summary="✓ Water plants", start=date(2026, 10, 18), end=date(2026, 10, 19), history_copy=True, id="evt2"),
+            Event(
+                summary="✓ Water plants",
+                start=date(2026, 10, 18),
+                end=date(2026, 10, 19),
+                history_copy=True,
+                id="evt2",
+            ),
             "Water plants",
             COMPLETED_AT,
         )

@@ -83,7 +83,11 @@ class TodoistAdapter:
 
     def projects(self) -> list[Project]:
         body = self._sync("*", ["projects"])
-        return [Project(p["id"], p["name"], p.get("parent_id")) for p in body["projects"] if not p["is_deleted"]]
+        return [
+            Project(p["id"], p["name"], p.get("parent_id"))
+            for p in body["projects"]
+            if not p["is_deleted"]
+        ]
 
     def task_titles(self, task_ids: list[str]) -> dict[str, str]:
         titles: dict[str, str] = {}
@@ -200,7 +204,9 @@ def _task(item: Any, zone: ZoneInfo) -> Task:
     )
 
 
-def _recurring_completion(activity: Any, completed_at: datetime, zone: ZoneInfo) -> RecurringCompletion:
+def _recurring_completion(
+    activity: Any, completed_at: datetime, zone: ZoneInfo
+) -> RecurringCompletion:
     """The completed occurrence: a timed one is the exact instant (sent in
     UTC), a date-only one is the date in the account's time zone."""
     extra = activity["extra_data"]

@@ -77,7 +77,9 @@ class StateStore:
 
     def set_sync_tokens(self, todoist: str, calendar: str, rules_fingerprint: str) -> None:
         with self._conn:
-            self._conn.execute("INSERT OR REPLACE INTO rules (id, fingerprint) VALUES (1, ?)", (rules_fingerprint,))
+            self._conn.execute(
+                "INSERT OR REPLACE INTO rules (id, fingerprint) VALUES (1, ?)", (rules_fingerprint,)
+            )
             self._conn.executemany(
                 "INSERT OR REPLACE INTO sync_tokens (side, token) VALUES (?, ?)",
                 [("todoist", todoist), ("calendar", calendar)],
@@ -124,7 +126,13 @@ class StateStore:
             "SELECT task_id, occurrence, snapshot, title, completed_at FROM history_copies"
         ).fetchall()
         return [
-            HistoryCopy(task_id, occurrence, snapshot.event_from(text), title, datetime.fromisoformat(completed_at))
+            HistoryCopy(
+                task_id,
+                occurrence,
+                snapshot.event_from(text),
+                title,
+                datetime.fromisoformat(completed_at),
+            )
             for task_id, occurrence, text, title, completed_at in rows
         ]
 
@@ -136,7 +144,8 @@ class StateStore:
             " JOIN event_snapshots e ON e.event_id = m.event_id"
         ).fetchall()
         return {
-            task_id: Synced(snapshot.task_from(task), snapshot.event_from(event)) for task_id, task, event in rows
+            task_id: Synced(snapshot.task_from(task), snapshot.event_from(event))
+            for task_id, task, event in rows
         }
 
     def _add_history_copy_titles(self) -> None:
@@ -148,9 +157,15 @@ class StateStore:
         if "title" in columns:
             return
         with self._conn:
-            self._conn.execute("ALTER TABLE history_copies ADD COLUMN title TEXT NOT NULL DEFAULT ''")
-            self._conn.execute("ALTER TABLE history_copies ADD COLUMN completed_at TEXT NOT NULL DEFAULT ''")
-            for event_id, text in self._conn.execute("SELECT event_id, snapshot FROM history_copies").fetchall():
+            self._conn.execute(
+                "ALTER TABLE history_copies ADD COLUMN title TEXT NOT NULL DEFAULT ''"
+            )
+            self._conn.execute(
+                "ALTER TABLE history_copies ADD COLUMN completed_at TEXT NOT NULL DEFAULT ''"
+            )
+            for event_id, text in self._conn.execute(
+                "SELECT event_id, snapshot FROM history_copies"
+            ).fetchall():
                 event = snapshot.event_from(text)
                 self._conn.execute(
                     "UPDATE history_copies SET title = ?, completed_at = ? WHERE event_id = ?",
@@ -168,7 +183,9 @@ class StateStore:
     def forget_task(self, task_id: str) -> None:
         """Drop the mapping and both snapshots after the task's event was deleted."""
         with self._conn:
-            row = self._conn.execute("SELECT event_id FROM mappings WHERE task_id = ?", (task_id,)).fetchone()
+            row = self._conn.execute(
+                "SELECT event_id FROM mappings WHERE task_id = ?", (task_id,)
+            ).fetchone()
             self._conn.execute("DELETE FROM mappings WHERE task_id = ?", (task_id,))
             self._conn.execute("DELETE FROM task_snapshots WHERE task_id = ?", (task_id,))
             if row is not None:

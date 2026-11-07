@@ -63,7 +63,9 @@ def answering(fixture_name: str) -> FakeTransport:
 
 
 def test_floating_due_time_is_read_in_the_account_time_zone() -> None:
-    task = fetch_one(item(due={"date": "2026-10-18T09:00:00", "timezone": None, "is_recurring": False}))
+    task = fetch_one(
+        item(due={"date": "2026-10-18T09:00:00", "timezone": None, "is_recurring": False})
+    )
 
     assert task.due_datetime == datetime(2026, 10, 18, 9, 0, tzinfo=ZoneInfo("Europe/Vienna"))
     assert task.due_datetime is not None
@@ -72,14 +74,24 @@ def test_floating_due_time_is_read_in_the_account_time_zone() -> None:
 
 def test_due_time_with_fixed_time_zone_is_read_as_utc() -> None:
     task = fetch_one(
-        item(due={"date": "2026-10-18T07:00:00Z", "timezone": "America/New_York", "is_recurring": False})
+        item(
+            due={
+                "date": "2026-10-18T07:00:00Z",
+                "timezone": "America/New_York",
+                "is_recurring": False,
+            }
+        )
     )
 
     assert task.due_datetime == datetime(2026, 10, 18, 7, 0, tzinfo=UTC)
 
 
 def test_date_only_task_has_a_due_date_and_no_due_time() -> None:
-    [task, *_] = TodoistAdapter(answering("todoist/sync_01_after_add.json"), timezone="UTC").fetch_changes(None).tasks
+    [task, *_] = (
+        TodoistAdapter(answering("todoist/sync_01_after_add.json"), timezone="UTC")
+        .fetch_changes(None)
+        .tasks
+    )
 
     assert task.id == "task-complete"
     assert task.content == "probe: complete me"
@@ -89,13 +101,19 @@ def test_date_only_task_has_a_due_date_and_no_due_time() -> None:
 
 
 def test_timed_task_has_no_due_date() -> None:
-    task = fetch_one(item(due={"date": "2026-10-18T09:00:00", "timezone": None, "is_recurring": False}))
+    task = fetch_one(
+        item(due={"date": "2026-10-18T09:00:00", "timezone": None, "is_recurring": False})
+    )
 
     assert task.due_date is None
 
 
 def test_task_whose_date_was_removed_has_neither() -> None:
-    [task] = TodoistAdapter(answering("todoist/sync_04_after_remove_date.json"), timezone="UTC").fetch_changes("t").tasks
+    [task] = (
+        TodoistAdapter(answering("todoist/sync_04_after_remove_date.json"), timezone="UTC")
+        .fetch_changes("t")
+        .tasks
+    )
 
     assert task.id == "task-undate"
     assert (task.due_date, task.due_datetime) == (None, None)
@@ -121,7 +139,11 @@ def test_duration_in_days_is_converted_to_minutes() -> None:
 
 
 def test_deleted_task_comes_back_as_a_tombstone() -> None:
-    [task] = TodoistAdapter(answering("todoist/sync_03_after_delete.json"), timezone="UTC").fetch_changes("t").tasks
+    [task] = (
+        TodoistAdapter(answering("todoist/sync_03_after_delete.json"), timezone="UTC")
+        .fetch_changes("t")
+        .tasks
+    )
 
     assert task.id == "task-delete"
     assert task.is_deleted
@@ -131,7 +153,9 @@ def test_deleted_task_comes_back_as_a_tombstone() -> None:
 
 def test_account_time_zone_is_looked_up_once_when_not_given() -> None:
     transport = FakeTransport()
-    transport.respond({"user": {"tz_info": {"timezone": "Asia/Tokyo", "gmt_string": "+09:00"}}, "sync_token": "u"})
+    transport.respond(
+        {"user": {"tz_info": {"timezone": "Asia/Tokyo", "gmt_string": "+09:00"}}, "sync_token": "u"}
+    )
     timed = item(due={"date": "2026-10-18T09:00:00", "timezone": None, "is_recurring": False})
     transport.respond({"items": [timed], "sync_token": "s1"})
     transport.respond({"items": [timed], "sync_token": "s2"})
@@ -163,7 +187,10 @@ def sync_status(status: Any) -> Callable[[Request], Response]:
     def answer(request: Request) -> Response:
         assert request.data is not None
         uuids = [c["uuid"] for c in json.loads(request.data["commands"])]
-        return Response(200, {"sync_status": dict.fromkeys(uuids, status), "temp_id_mapping": {}, "sync_token": "s"})
+        return Response(
+            200,
+            {"sync_status": dict.fromkeys(uuids, status), "temp_id_mapping": {}, "sync_token": "s"},
+        )
 
     return answer
 
@@ -192,7 +219,12 @@ def test_rejected_command_raises() -> None:
 
 def test_description_project_labels_and_parent_are_translated() -> None:
     task = fetch_one(
-        item(description="Use the Q3 numbers.", project_id="work", labels=["urgent", "email"], parent_id="t0")
+        item(
+            description="Use the Q3 numbers.",
+            project_id="work",
+            labels=["urgent", "email"],
+            parent_id="t0",
+        )
     )
 
     assert task.description == "Use the Q3 numbers."
@@ -207,7 +239,13 @@ def test_projects_are_read_in_full() -> None:
         {
             "full_sync": True,
             "projects": [
-                {"id": "inbox", "name": "Inbox", "inbox_project": True, "parent_id": None, "is_deleted": False},
+                {
+                    "id": "inbox",
+                    "name": "Inbox",
+                    "inbox_project": True,
+                    "parent_id": None,
+                    "is_deleted": False,
+                },
                 {"id": "work", "name": "Work", "parent_id": None, "is_deleted": False},
                 {"id": "q4", "name": "Q4", "parent_id": "work", "is_deleted": False},
             ],
@@ -243,7 +281,11 @@ def test_task_titles_are_fetched_one_by_one_and_tasks_that_are_gone_left_out() -
 
 
 def test_completion_is_read_from_the_task() -> None:
-    [task] = TodoistAdapter(answering("todoist/sync_02_after_complete.json"), timezone="UTC").fetch_changes("t").tasks
+    [task] = (
+        TodoistAdapter(answering("todoist/sync_02_after_complete.json"), timezone="UTC")
+        .fetch_changes("t")
+        .tasks
+    )
 
     assert task.checked
     assert task.completed_at == datetime(2026, 10, 17, 10, 17, 14, 288710, tzinfo=UTC)
@@ -292,9 +334,11 @@ def test_failing_completed_tasks_request_is_an_error() -> None:
 
 
 def test_recurring_flag_and_completion_count_are_read_from_the_task() -> None:
-    [task] = TodoistAdapter(
-        answering("todoist/sync_05_after_recurring_complete.json"), timezone="UTC"
-    ).fetch_changes("t").tasks
+    [task] = (
+        TodoistAdapter(answering("todoist/sync_05_after_recurring_complete.json"), timezone="UTC")
+        .fetch_changes("t")
+        .tasks
+    )
 
     assert (task.is_recurring, task.completed_count, task.checked) == (True, 1, False)
 
@@ -369,7 +413,10 @@ def test_the_activity_log_is_read_page_by_page_until_it_is_older_than_asked_for(
     transport.respond({"results": [completed("t1", "2026-10-17T10:00:00Z")], "next_cursor": "c1"})
     transport.respond(
         {
-            "results": [completed("t2", "2026-10-16T10:00:00Z"), completed("t3", "2026-09-01T10:00:00Z")],
+            "results": [
+                completed("t2", "2026-10-16T10:00:00Z"),
+                completed("t3", "2026-09-01T10:00:00Z"),
+            ],
             "next_cursor": "c2",
         }
     )
@@ -389,7 +436,9 @@ def test_failing_activity_request_is_an_error() -> None:
     transport.respond({"error": "bad"}, status=400)
 
     with pytest.raises(ApiError):
-        TodoistAdapter(transport, timezone="UTC").recurring_completions(datetime(2026, 10, 1, tzinfo=UTC))
+        TodoistAdapter(transport, timezone="UTC").recurring_completions(
+            datetime(2026, 10, 1, tzinfo=UTC)
+        )
 
 
 def _sent_args(before: Task, after: Task) -> dict[str, Any]:
@@ -440,7 +489,14 @@ def test_edit_task_sends_the_recurrence_rule_with_a_new_date() -> None:
 
 def test_the_recurrence_rule_is_read_from_the_due_date() -> None:
     task = fetch_one(
-        item(due={"date": "2026-10-18T09:00:00", "is_recurring": True, "string": "every day", "lang": "en"})
+        item(
+            due={
+                "date": "2026-10-18T09:00:00",
+                "is_recurring": True,
+                "string": "every day",
+                "lang": "en",
+            }
+        )
     )
 
     assert (task.due_string, task.due_lang) == ("every day", "en")
@@ -450,7 +506,10 @@ def test_create_task_sends_an_item_add_without_a_project_and_returns_the_new_id(
     transport = FakeTransport()
     transport.answer(_item_add_answer)
     task = Task(
-        id="", content="Dentist", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC), duration_minutes=45
+        id="",
+        content="Dentist",
+        due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC),
+        duration_minutes=45,
     )
 
     created = TodoistAdapter(transport, timezone="Europe/Vienna").create_task(task)
@@ -485,7 +544,10 @@ def test_close_task_sends_an_item_close_and_returns_the_task_as_stored() -> None
     closed = TodoistAdapter(transport, timezone="Europe/Vienna").close_task("t1")
 
     assert _first_command(transport) == {"type": "item_close", "args": {"id": "t1"}}
-    assert [(r.method, r.url) for r in transport.requests][1] == ("GET", "https://api.todoist.com/api/v1/tasks/t1")
+    assert [(r.method, r.url) for r in transport.requests][1] == (
+        "GET",
+        "https://api.todoist.com/api/v1/tasks/t1",
+    )
     assert closed.checked
     assert closed.completed_at == datetime(2026, 10, 17, 10, 17, 14, 288710, tzinfo=UTC)
 

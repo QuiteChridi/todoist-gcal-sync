@@ -107,7 +107,9 @@ class FakeTodoist:
         if task.is_recurring:
             step = timedelta(days=self._repeat_days[id])
             self._completions.append(
-                RecurringCompletion(id, self.now, due_datetime=task.due_datetime, due_date=task.due_date)
+                RecurringCompletion(
+                    id, self.now, due_datetime=task.due_datetime, due_date=task.due_date
+                )
             )
             return self.update_task(
                 id,
@@ -254,7 +256,9 @@ class FakeCalendar:
             for id, at in self._deleted.items()
             if sync_token is not None and self._changed_at[id] > since
         ]
-        return EventChanges(events=changed, deleted=deleted, sync_token=f"{self._token_epoch}:{self._version}")
+        return EventChanges(
+            events=changed, deleted=deleted, sync_token=f"{self._token_epoch}:{self._version}"
+        )
 
     def insert_event(self, event: Event) -> Event:
         if event.todoist_id in self.failing_tasks:

@@ -58,22 +58,42 @@ def run_forever(
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run the Todoist ↔ Google Calendar sync until stopped.")
+    parser = argparse.ArgumentParser(
+        description="Run the Todoist ↔ Google Calendar sync until stopped."
+    )
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
-    parser.add_argument("--env", type=Path, default=Path(".env"), help="secrets file; the environment wins")
-    parser.add_argument("--state", type=Path, default=Path("state.sqlite"), help="SQLite state file")
-    parser.add_argument("--key-file", type=Path, default=DEFAULT_KEY_FILE, metavar="PATH", help="Google service-account key")
+    parser.add_argument(
+        "--env", type=Path, default=Path(".env"), help="secrets file; the environment wins"
+    )
+    parser.add_argument(
+        "--state", type=Path, default=Path("state.sqlite"), help="SQLite state file"
+    )
+    parser.add_argument(
+        "--key-file",
+        type=Path,
+        default=DEFAULT_KEY_FILE,
+        metavar="PATH",
+        help="Google service-account key",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
 
-    logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(
+        level=logging.INFO,
+        stream=sys.stdout,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     config = load_config(args.config)
     secrets = load_secrets(args.env)
 
-    pinger = None if secrets.healthchecks_ping_url is None else HealthchecksPinger.from_url(secrets.healthchecks_ping_url)
+    pinger = (
+        None
+        if secrets.healthchecks_ping_url is None
+        else HealthchecksPinger.from_url(secrets.healthchecks_ping_url)
+    )
     # Logged before connecting to Google, so even a start that fails there shows what is running.
     log.info(
         "starting v%s: every %d min, %s, state in %s, %s",

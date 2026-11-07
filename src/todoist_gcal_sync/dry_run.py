@@ -30,14 +30,26 @@ log = logging.getLogger(__name__)
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
     parser.add_argument("--env", type=Path, default=Path.home() / ".config/todoist-gcal-sync/.env")
-    parser.add_argument("--state", default=":memory:", help="SQLite state file (default: empty, in memory)")
-    parser.add_argument("--key-file", type=Path, default=DEFAULT_KEY_FILE, metavar="PATH", help="Google service-account key")
+    parser.add_argument(
+        "--state", default=":memory:", help="SQLite state file (default: empty, in memory)"
+    )
+    parser.add_argument(
+        "--key-file",
+        type=Path,
+        default=DEFAULT_KEY_FILE,
+        metavar="PATH",
+        help="Google service-account key",
+    )
     args = parser.parse_args(argv)
 
-    logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, stream=sys.stdout, format="%(levelname)s %(name)s: %(message)s"
+    )
     log.info("dry run v%s", __version__)
     config = replace(load_config(args.config), dry_run=True)
     secrets = load_secrets(args.env)

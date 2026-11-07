@@ -51,7 +51,9 @@ class GoogleCalendarAdapter:
                     events.append(_event(item))
             page_token = page.get("nextPageToken")
             if page_token is None:
-                return EventChanges(events=events, deleted=deleted, sync_token=page["nextSyncToken"])
+                return EventChanges(
+                    events=events, deleted=deleted, sync_token=page["nextSyncToken"]
+                )
 
     def insert_event(self, event: Event) -> Event:
         response = self._transport.request("POST", self._events_url, json=_resource(event))
@@ -62,7 +64,9 @@ class GoogleCalendarAdapter:
     def patch_event(self, event: Event) -> Event:
         assert event.id is not None
         url = self._event_url(event.id)
-        response = self._transport.request("PATCH", url, json=_resource(event, clear_other_form=True))
+        response = self._transport.request(
+            "PATCH", url, json=_resource(event, clear_other_form=True)
+        )
         if response.status != 200:
             raise ApiError("PATCH", url, response)
         return _event(response.body)
@@ -89,7 +93,9 @@ def _resource(event: Event, clear_other_form: bool = False) -> dict[str, Any]:
         "start": _when(event.start, clear_other_form),
         "end": _when(event.end, clear_other_form),
         "description": event.description,
-        "reminders": {"useDefault": True} if event.default_reminders else {"useDefault": False, "overrides": []},
+        "reminders": {"useDefault": True}
+        if event.default_reminders
+        else {"useDefault": False, "overrides": []},
     }
     if event.color_id is not None or clear_other_form:
         resource["colorId"] = event.color_id
@@ -116,7 +122,9 @@ def _when(value: datetime | date, clear_other_form: bool) -> dict[str, str | Non
 def _deleted_event(resource: Any) -> DeletedEvent:
     """A cancelled event. Google may send little more than its id."""
     updated = resource.get("updated")
-    return DeletedEvent(id=resource["id"], deleted_at=None if updated is None else datetime.fromisoformat(updated))
+    return DeletedEvent(
+        id=resource["id"], deleted_at=None if updated is None else datetime.fromisoformat(updated)
+    )
 
 
 def _parse_when(when: Any) -> datetime | date:

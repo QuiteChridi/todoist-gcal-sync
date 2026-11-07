@@ -57,7 +57,9 @@ class EventContent:
             # Python never finds an ambiguous zoned time equal to a time in
             # another zone, which would make every cycle patch the event again.
             start = task.due_datetime.astimezone(UTC)
-            end = start + timedelta(minutes=task.duration_minutes or self.config.default_duration_minutes)
+            end = start + timedelta(
+                minutes=task.duration_minutes or self.config.default_duration_minutes
+            )
         return Event(
             summary=self._completed_title(task.content) if task.checked else task.content,
             start=start,
@@ -79,13 +81,19 @@ class EventContent:
             completed_at=completion.completed_at,
         )
         event = replace(self.live_event(done), history_copy=True)
-        return HistoryCopy(task.id, event.start.isoformat(), event, task.content, completion.completed_at)
+        return HistoryCopy(
+            task.id, event.start.isoformat(), event, task.content, completion.completed_at
+        )
 
     def repainted_history_copy(self, copy: HistoryCopy) -> Event:
         """The history copy in the current completed color and prefix. It
         keeps its recorded title and occurrence: it is a fixed record, never
         rebuilt from the task as it is now."""
-        return replace(copy.event, summary=self._completed_title(copy.title), color_id=self.config.completed_color)
+        return replace(
+            copy.event,
+            summary=self._completed_title(copy.title),
+            color_id=self.config.completed_color,
+        )
 
     def task_after_edit(self, task: Task, listed: Event, synced: Event) -> Task | None:
         """The task as the user's edits to its event make it, or None if they
@@ -147,10 +155,15 @@ class EventContent:
             lines.append(f"Project: {project}")
         if task.labels:
             lines.append("Labels: " + ", ".join(f"@{label}" for label in task.labels))
-        if task.parent_id is not None and (parent := self.names.tasks.get(task.parent_id)) is not None:
+        if (
+            task.parent_id is not None
+            and (parent := self.names.tasks.get(task.parent_id)) is not None
+        ):
             lines.append(f"Parent: {parent}")
         lines.append(f"https://app.todoist.com/app/task/{task.id}")
-        return "\n\n".join([task.description, "\n".join(lines)] if task.description else ["\n".join(lines)])
+        return "\n\n".join(
+            [task.description, "\n".join(lines)] if task.description else ["\n".join(lines)]
+        )
 
     def _rescheduled(self, task: Task, listed: Event) -> Task:
         if not isinstance(listed.start, datetime):
@@ -172,14 +185,22 @@ def adopted_history_copy(config: Config, event: Event, completed_at: datetime) -
     copies are written."""
     assert event.todoist_id is not None
     start = event.start.astimezone(UTC) if isinstance(event.start, datetime) else event.start
-    return HistoryCopy(event.todoist_id, start.isoformat(), event, _plain_title(config, event.summary), completed_at)
+    return HistoryCopy(
+        event.todoist_id,
+        start.isoformat(),
+        event,
+        _plain_title(config, event.summary),
+        completed_at,
+    )
 
 
 def _plain_title(config: Config, summary: str) -> str:
     """The title without a leading completed prefix and the whitespace after
     it, as when the user typed the prefix."""
     prefix = config.completed_prefix
-    return summary.removeprefix(prefix).lstrip() if prefix and summary.startswith(prefix) else summary
+    return (
+        summary.removeprefix(prefix).lstrip() if prefix and summary.startswith(prefix) else summary
+    )
 
 
 def _minutes(event: Event) -> int:
@@ -188,7 +209,9 @@ def _minutes(event: Event) -> int:
 
 
 def _content(event: Event) -> dict[str, Any]:
-    return {f.name: getattr(event, f.name) for f in fields(event) if f.name not in _ASSIGNED_BY_CALENDAR}
+    return {
+        f.name: getattr(event, f.name) for f in fields(event) if f.name not in _ASSIGNED_BY_CALENDAR
+    }
 
 
 def _generated(event: Event) -> dict[str, Any]:

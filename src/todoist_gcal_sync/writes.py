@@ -71,9 +71,7 @@ class PatchEventForTask:
     event: Event
 
     def describe(self) -> str:
-        return (
-            f"patch event {self.event.id} to {self.event.summary!r} at {self.event.start} for task {self.task.id}"
-        )
+        return f"patch event {self.event.id} to {self.event.summary!r} at {self.event.start} for task {self.task.id}"
 
     def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
         store.record_synced(self.task, calendar.patch_event(self.event))
@@ -119,7 +117,9 @@ class CompleteTaskFromEvent:
         if self.after.is_recurring:
             return
         patched = calendar.patch_event(self.wanted)
-        store.record_synced(replace(self.after, checked=closed.checked, completed_at=closed.completed_at), patched)
+        store.record_synced(
+            replace(self.after, checked=closed.checked, completed_at=closed.completed_at), patched
+        )
 
 
 @dataclass(frozen=True)
@@ -201,7 +201,9 @@ class InsertHistoryCopy:
 
     def describe(self) -> str:
         event = self.copy.event
-        return f"insert history copy {event.summary!r} at {event.start} for task {self.copy.task_id}"
+        return (
+            f"insert history copy {event.summary!r} at {event.start} for task {self.copy.task_id}"
+        )
 
     def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
         store.record_history_copy(replace(self.copy, event=calendar.insert_event(self.copy.event)))
@@ -229,7 +231,9 @@ class RemoveDueDateForDeletedEvent:
     event_id: str
 
     def describe(self) -> str:
-        return f"remove the due date of task {self.task_id}, whose event {self.event_id} was deleted"
+        return (
+            f"remove the due date of task {self.task_id}, whose event {self.event_id} was deleted"
+        )
 
     def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
         todoist.remove_due_date(self.task_id)
@@ -255,7 +259,20 @@ class KeepDateAfterEventDeleted:
 
 
 type Intent = (
-    AdoptEvent | AdoptHistoryCopy | CreateTaskForEvent | UpdateTaskFromEvent | CompleteTaskFromEvent | ReopenTaskFromEvent | RestoreHistoryCopy | RepaintHistoryCopy | InsertEventForTask | InsertHistoryCopy | PatchEventForTask | DeleteEventForTask | RemoveDueDateForDeletedEvent | KeepDateAfterEventDeleted
+    AdoptEvent
+    | AdoptHistoryCopy
+    | CreateTaskForEvent
+    | UpdateTaskFromEvent
+    | CompleteTaskFromEvent
+    | ReopenTaskFromEvent
+    | RestoreHistoryCopy
+    | RepaintHistoryCopy
+    | InsertEventForTask
+    | InsertHistoryCopy
+    | PatchEventForTask
+    | DeleteEventForTask
+    | RemoveDueDateForDeletedEvent
+    | KeepDateAfterEventDeleted
 )
 
 
@@ -271,7 +288,9 @@ class Writes(Protocol):
         ...
 
 
-def writes_for(config: Config, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> Writes:
+def writes_for(
+    config: Config, todoist: TodoistPort, calendar: CalendarPort, store: StateStore
+) -> Writes:
     return DryRunWrites() if config.dry_run else LiveWrites(todoist, calendar, store)
 
 

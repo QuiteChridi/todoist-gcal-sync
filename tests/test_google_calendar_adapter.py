@@ -9,7 +9,9 @@ from todoist_gcal_sync.google_calendar import GoogleCalendarAdapter
 from todoist_gcal_sync.http import ApiError
 
 CALENDAR_ID = "abc123@group.calendar.google.com"
-EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/abc123%40group.calendar.google.com/events"
+EVENTS_URL = (
+    "https://www.googleapis.com/calendar/v3/calendars/abc123%40group.calendar.google.com/events"
+)
 VIENNA_SUMMER = timezone(timedelta(hours=2))
 
 
@@ -120,7 +122,12 @@ def test_full_listing_sends_no_sync_token() -> None:
 def test_gone_sync_token_is_reported_as_expired() -> None:
     transport = FakeTransport()
     transport.respond(
-        {"error": {"code": 410, "message": "Sync token is no longer valid, a full sync is required."}},
+        {
+            "error": {
+                "code": 410,
+                "message": "Sync token is no longer valid, a full sync is required.",
+            }
+        },
         status=410,
     )
 
@@ -156,7 +163,9 @@ def test_cancelled_events_are_reported_as_deleted() -> None:
 
     assert isinstance(changes, EventChanges)
     assert [e.id for e in changes.events] == ["evt1"]
-    assert changes.deleted == [DeletedEvent(id="evt-gone", deleted_at=datetime(2026, 10, 17, 9, 30, tzinfo=UTC))]
+    assert changes.deleted == [
+        DeletedEvent(id="evt-gone", deleted_at=datetime(2026, 10, 17, 9, 30, tzinfo=UTC))
+    ]
 
 
 def test_cancelled_event_with_only_an_id_has_no_deletion_time() -> None:
@@ -336,7 +345,12 @@ def test_color_is_sent_and_read_back() -> None:
     transport.respond(google_event(colorId="10"))
 
     stored = GoogleCalendarAdapter(transport, CALENDAR_ID).insert_event(
-        Event(summary="✓ Write report", start=date(2026, 10, 18), end=date(2026, 10, 19), color_id="10")
+        Event(
+            summary="✓ Write report",
+            start=date(2026, 10, 18),
+            end=date(2026, 10, 19),
+            color_id="10",
+        )
     )
 
     [request] = transport.requests
@@ -390,7 +404,9 @@ def test_history_copy_is_marked_in_the_private_properties_and_read_back() -> Non
 
     [request] = transport.requests
     assert request.json is not None
-    assert request.json["extendedProperties"] == {"private": {"todoistId": "t1", "historyCopy": "true"}}
+    assert request.json["extendedProperties"] == {
+        "private": {"todoistId": "t1", "historyCopy": "true"}
+    }
     assert stored.history_copy
 
 
@@ -399,7 +415,12 @@ def test_live_event_carries_no_history_copy_mark() -> None:
     transport.respond(google_event())
 
     stored = GoogleCalendarAdapter(transport, CALENDAR_ID).insert_event(
-        Event(summary="Write report", start=date(2026, 10, 18), end=date(2026, 10, 19), todoist_id="t1")
+        Event(
+            summary="Write report",
+            start=date(2026, 10, 18),
+            end=date(2026, 10, 19),
+            todoist_id="t1",
+        )
     )
 
     [request] = transport.requests

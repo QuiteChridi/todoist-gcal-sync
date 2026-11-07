@@ -87,7 +87,8 @@ def load_config(path: Path) -> Config:
 
     exclude_projects = data.get("exclude_projects", [])
     if not isinstance(exclude_projects, list) or not all(
-        isinstance(name, str) and name for name in exclude_projects  # pyright: ignore[reportUnknownVariableType]
+        isinstance(name, str) and name
+        for name in exclude_projects  # pyright: ignore[reportUnknownVariableType]
     ):
         raise ConfigError(f"{path}: exclude_projects must be a list of project names")
     names = tuple(str(name) for name in exclude_projects)  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
@@ -106,7 +107,7 @@ def load_config(path: Path) -> Config:
 
     prefix = data.get("completed_prefix", "✓")
     if not isinstance(prefix, str):
-        raise ConfigError(f"{path}: completed_prefix must be a string; use \"\" for none")
+        raise ConfigError(f'{path}: completed_prefix must be a string; use "" for none')
 
     return Config(
         default_duration_minutes=duration,

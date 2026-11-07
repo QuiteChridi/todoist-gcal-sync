@@ -16,7 +16,9 @@ from todoist_gcal_sync.domain import Event, Task
 
 def dumps(snapshot: Task | Event) -> str:
     """The snapshot as JSON text for the state store."""
-    return json.dumps({f.name: _encode(getattr(snapshot, f.name)) for f in fields(snapshot)}, sort_keys=True)
+    return json.dumps(
+        {f.name: _encode(getattr(snapshot, f.name)) for f in fields(snapshot)}, sort_keys=True
+    )
 
 
 def task_from(text: str) -> Task:

@@ -55,7 +55,9 @@ class RequestsTransport:
         data: dict[str, str] | None = None,
         json: Any = None,
     ) -> Response:
-        resp = self._session.request(method, url, params=params, data=data, json=json, timeout=self._timeout)
+        resp = self._session.request(
+            method, url, params=params, data=data, json=json, timeout=self._timeout
+        )
         if not resp.content:
             return Response(status=resp.status_code, body=None)
         try:

@@ -33,7 +33,9 @@ class FakeSleep:
             raise StopLoop
 
 
-def run(cycle: Callable[[], None], pinger: Pinger | None, cycles: int, interval_seconds: float = 120) -> FakeSleep:
+def run(
+    cycle: Callable[[], None], pinger: Pinger | None, cycles: int, interval_seconds: float = 120
+) -> FakeSleep:
     sleep = FakeSleep(cycles)
     with pytest.raises(StopLoop):
         run_forever(cycle, pinger, interval_seconds=interval_seconds, sleep=sleep)
@@ -86,7 +88,9 @@ def test_failed_ping_is_logged_and_the_loop_keeps_going(caplog: pytest.LogCaptur
     assert [r.getMessage() for r in caplog.records] == ["healthchecks.io ping failed"] * 2
 
 
-def test_without_a_pinger_cycles_still_run_and_nothing_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+def test_without_a_pinger_cycles_still_run_and_nothing_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     cycles_run: list[int] = []
 
     with caplog.at_level(logging.WARNING):
@@ -118,6 +122,17 @@ def test_startup_log_names_the_release_version_before_connecting_to_google(
 
     # A missing key file stops the runner right after startup, before the endless loop.
     with caplog.at_level(logging.INFO), pytest.raises(FileNotFoundError):
-        main(["--config", str(config), "--env", str(env), "--state", ":memory:", "--key-file", str(tmp_path / "missing.json")])
+        main(
+            [
+                "--config",
+                str(config),
+                "--env",
+                str(env),
+                "--state",
+                ":memory:",
+                "--key-file",
+                str(tmp_path / "missing.json"),
+            ]
+        )
 
     assert f"starting v{pyproject['project']['version']}: every 1 min, live" in caplog.text

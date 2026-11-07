@@ -3,7 +3,15 @@
 from datetime import datetime
 from typing import Protocol
 
-from todoist_gcal_sync.domain import Event, EventChanges, Project, RecurringCompletion, SyncTokenExpired, Task, TaskChanges
+from todoist_gcal_sync.domain import (
+    Event,
+    EventChanges,
+    Project,
+    RecurringCompletion,
+    SyncTokenExpired,
+    Task,
+    TaskChanges,
+)
 
 
 class TodoistPort(Protocol):

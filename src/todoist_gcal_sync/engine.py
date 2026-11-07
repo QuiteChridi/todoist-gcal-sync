@@ -64,7 +64,11 @@ def run_cycle(
 def _reconcile(sync_item: SyncItem, context: Context) -> list[Intent]:
     """Decide the writes that bring the sync item's sides together. Adoptions
     come first, so the store knows the adopted events before the other writes."""
-    return [*_adoptions(sync_item), *_known_history_copies(sync_item, context), *_rules(sync_item, context)]
+    return [
+        *_adoptions(sync_item),
+        *_known_history_copies(sync_item, context),
+        *_rules(sync_item, context),
+    ]
 
 
 def _adoptions(sync_item: SyncItem) -> list[Intent]:
@@ -100,7 +104,9 @@ def _task_for_created_event(event: Event, context: Context) -> list[Intent]:
     cutoff = context.now - timedelta(days=context.config.history_window_days)
     if event.start < cutoff if isinstance(event.start, datetime) else event.start < cutoff.date():
         return []
-    return [CreateTaskForEvent(context.content.task_for_created_event(event), event, context.content)]
+    return [
+        CreateTaskForEvent(context.content.task_for_created_event(event), event, context.content)
+    ]
 
 
 def _rules(sync_item: SyncItem, context: Context) -> list[Intent]:
@@ -131,7 +137,9 @@ def _rules(sync_item: SyncItem, context: Context) -> list[Intent]:
         assert isinstance(event, Event)
         assert snapshot is not None
         assert sync_item.task_snapshot is not None
-        return _follow_event(sync_item.task_snapshot, sync_item.task_snapshot, event, snapshot, context)
+        return _follow_event(
+            sync_item.task_snapshot, sync_item.task_snapshot, event, snapshot, context
+        )
     if _calendar_wins(sync_item, context):
         assert isinstance(event, Event)
         assert snapshot is not None
@@ -171,7 +179,10 @@ def _calendar_wins(sync_item: SyncItem, context: Context) -> bool:
     content = context.content
     if task_snapshot.checked:
         return content.lost_completed_color(event, snapshot)
-    return content.shows_completed(event) or content.task_after_edit(task_snapshot, event, snapshot) is not None
+    return (
+        content.shows_completed(event)
+        or content.task_after_edit(task_snapshot, event, snapshot) is not None
+    )
 
 
 def _follow_event(
@@ -232,7 +243,11 @@ def _history_copies(sync_item: SyncItem, task: Task, context: Context) -> list[I
     completion (yet), the occurrence is the due date the task had at its last
     sync."""
     snapshot = sync_item.task_snapshot
-    if snapshot is None or not completed_an_occurrence(task, snapshot) or not _wants_event(task, context):
+    if (
+        snapshot is None
+        or not completed_an_occurrence(task, snapshot)
+        or not _wants_event(task, context)
+    ):
         return []
     completions = list(sync_item.completions)
     if not completions:
@@ -267,7 +282,12 @@ def _completed_before_history_window(sync_item: SyncItem, context: Context) -> b
     if task is None or task.is_deleted:
         task = sync_item.task_snapshot
     cutoff = context.now - timedelta(days=context.config.history_window_days)
-    return task is not None and task.checked and task.completed_at is not None and task.completed_at < cutoff
+    return (
+        task is not None
+        and task.checked
+        and task.completed_at is not None
+        and task.completed_at < cutoff
+    )
 
 
 def _wants_event(task: Task, context: Context) -> bool:
