@@ -9,6 +9,7 @@ WORKDIR /app
 # Dependencies first, so code changes don't reinstall them.
 COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --locked --no-dev --no-install-project
+COPY README.md LICENSE ./
 COPY src ./src
 RUN uv sync --locked --no-dev
 

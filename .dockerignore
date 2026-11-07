@@ -4,3 +4,6 @@
 !uv.lock
 !.python-version
 !src
+# The package metadata reads these
+!README.md
+!LICENSE
