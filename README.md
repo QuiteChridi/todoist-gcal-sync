@@ -1,78 +1,95 @@
+<div align="center">
+
 # todoist-gcal-sync
 
-This is a self-hosted two-way sync between Todoist and a Google Calendar.
-It runs as a Docker Compose service that runs a sync cycle, waits a configurable amout of time and repeats. It pings healthchecks.io after each successful cycle, so you get an email if the sync stops.
+**Self-hosted, two-way sync between Todoist and Google Calendar.**
 
-I mainly developed the tool for myself because I was annoyed with todoists builtin sync lacking capabilities. After using it without any issues for a few weeks, I figured I might share it with likeminded people.
+![Python 3.14+](https://img.shields.io/badge/python-3.14%2B-3776AB?logo=python&logoColor=white)
+![Docker Compose](https://img.shields.io/badge/runs%20on-Docker%20Compose-2496ED?logo=docker&logoColor=white)
+![Self-hosted](https://img.shields.io/badge/self--hosted-no%20third%20parties-success)
 
-### This tool might be right for you if...
-- ... you don't want to pay.
-- ... you don't want to share your todoits/gcal data with a third-party company.
-- ... you are open to hosting something yourself.
-- ... you prefer open source software.
-- ... Todoists builtin sync lacks features.
-- ... you prefer coding a feature up yourself than working arround it (feel free to contribute to the project in this case).
+[Features](#features) · [Setup](#setup) · [Configuration](#configuration) · [Operations](#operations) · [Troubleshooting](#troubleshooting)
 
-### This tool might **not** be right for you if...
-- ... you don't have a (home) server.
-- ... you'd rather pay for something that works out of the box than doing a bit of setup.
-- ... you want software backed by a big team of developers.
-- ... you don't want to have a separate calendar for your tasks
-- ... you need a calendar other than google calendar
+</div>
 
-## How is it different from the builtin sync in todoist?
+---
 
-- Projects and individual tasks can be excluded.
-- Completed tasks can be colored in the calendar instead of only adding a ✓ prefix (works 2-ways, so it's easy to complete a task from the calendar).
-- Completed occurrences of recurring tasks stay visible as history copies.
-- It does not sync your normal calendar events to the todoist calendar view, only the tasks in a dedicated calendar. 
-- You need to host it yourself.
+## Overview
 
-# Features
-## What the tool does
-- Dated tasks become events in a dedicated "Todoist" calendar: tasks with a
-  time become timed events (using the task's duration, or a configurable
-  default), tasks with only a date become all-day events.
-- Changes to a task's title, date, time or duration update its event. Deleting
-  a task or removing its date deletes the event.
-- Completed tasks are colored with a `✓ ` title prefix and stay visible
-  for a configurable history window (30 days by default).
-- Recurring tasks show only their next occurrence. Completing one leaves a green
-  ✓ history copy at the old date and moves the event to the next occurrence.
-- Calendar changes flow back to Todoist:
-  - Moving or resizing an event updates the task's due date and duration.
-  - Switching between all-day and timed updates the task accordingly.
-  - Renaming an event renames the task.
-  - Setting the color to Basil completes the task; changing it back reopens it.
-  - Deleting an event removes the task's due date but keeps the task.
-  - Creating an event creates an Inbox task.
-- Projects (with their sub-projects) and tasks with a label (`@nocal` by
-  default) can be excluded.
-- Event descriptions show the task's description, project, labels, parent task
-  and a link to the task in Todoist.
-- Synced events have no notifications, so Todoist and Calendar don't both
-  remind you.
-- When both sides changed, the most recent change wins.
-- You need to host it yourself, and no third party gets access to your Todoist or Google account.
+todoist-gcal-sync keeps your dated Todoist tasks and a dedicated Google Calendar in sync, in both directions. It runs as a Docker Compose service: it performs a sync cycle, waits a configurable interval, and repeats. After each successful cycle it can ping [healthchecks.io](https://healthchecks.io/), so you get an email if the sync ever stops.
 
-## What the tool (currently) does not
-- Show all occurences of recurring tasks.
-- Read calendar event descriptions back into Todoist. Edits to them are overwritten if the task changes.
-- Sync multiple calendars (i.e. on a per-project basis) or multiple Todoist accounts.
-- Delete completed tasks in the calendar
-- Push changes instantly. Changes show up on the next cycle (every minute in the example config, you are free to decrease that).
-- Distinguish between your and others tasks in shared projects
+I built it for myself because Todoist's built-in Google Calendar integration lacked features I needed. After running it without issues for several weeks, I decided to share it with anyone who has the same itch.
 
-## Setup (updated 07.11.2026)
+## Is it right for you?
 
-The setup involves creating a Google service account, a dedicated "Todoist"
-calendar shared with that account, an optional healthchecks.io check for
-uptime alerts, and two config files (`.env` and `config.yaml`). The last
-steps start the sync, optionally first in dry-run, and then live.
+| ✅ A good fit if you... | ❌ Probably not for you if you... |
+| --- | --- |
+| want a free solution | don't have a (home) server |
+| don't want to share your Todoist or Google data with a third party | prefer paying for something that works out of the box |
+| are comfortable hosting a service yourself | want software backed by a large team |
+| prefer open source software | don't want a separate calendar for your tasks |
+| miss features in Todoist's built-in sync | use a calendar other than Google Calendar |
+| would rather build a missing feature than work around it ([contributions welcome](#contributing)) | |
 
-### 1. Clone the repo
+## Compared to the built-in integration
 
-On the machine that will run the sync, which needs Docker with Docker Compose:
+| | todoist-gcal-sync | Todoist built-in |
+| --- | :---: | :---: |
+| Exclude projects and individual tasks | ✅ | ❌ |
+| Mark completed tasks with an event color (two-way, so you can complete tasks from the calendar) | ✅ | ❌ (`✓` prefix only) |
+| Keep completed occurrences of recurring tasks as history | ✅ | ❌ |
+| Keep your regular calendar events out of Todoist | ✅ | ❌ |
+| Hosting | Self-hosted | Managed |
+
+## Features
+
+### Todoist → Calendar
+
+- **Dated tasks become events** in a dedicated "Todoist" calendar. Tasks with a time become timed events (using the task's duration, or a configurable default). Tasks with only a date become all-day events.
+- **Changes propagate.** Editing a task's title, date, time or duration updates its event. Deleting a task or removing its date deletes the event.
+- **Completed tasks stay visible.** They get a `✓ ` title prefix and the Basil color, and remain in the calendar for a configurable history window (30 days by default).
+- **Recurring tasks** show only their next occurrence. Completing one leaves a green `✓` history copy at the old date and moves the event to the next occurrence.
+- **Rich event descriptions** include the task's description, project, labels, parent task and a link back to Todoist.
+- **No duplicate reminders.** Synced events have no notifications, so Todoist and Google Calendar don't both remind you.
+
+### Calendar → Todoist
+
+| In Google Calendar you... | In Todoist this... |
+| --- | --- |
+| move or resize an event | updates the task's due date and duration |
+| switch between all-day and timed | updates the task accordingly |
+| rename an event | renames the task |
+| set the color to **Basil** | completes the task (changing it back reopens it) |
+| delete an event | removes the task's due date, but keeps the task |
+| create a new event | creates a task in your Inbox |
+
+### General
+
+- **Exclusions.** Skip whole projects (including their sub-projects) or individual tasks carrying a label (`@nocal` by default).
+- **Conflict handling.** When both sides changed, the most recent change wins.
+- **Private by design.** You host it yourself, and no third party gets access to your Todoist or Google account.
+- **Safe retries.** Each cycle only records what it has confirmed, so a failed cycle is simply retried on the next run.
+
+### Current limitations
+
+- Only the next occurrence of a recurring task is shown, not all of them.
+- Event descriptions are not synced back to Todoist. Edits to them are overwritten when the task changes.
+- One calendar and one Todoist account only (no per-project calendars).
+- Completed tasks are not deleted from the calendar; they stay for the history window.
+- Changes are not pushed instantly. They appear on the next cycle (every minute in the example config).
+- In shared projects, your tasks and other people's tasks are not distinguished.
+
+## Setup
+
+> Last updated: 2026-11-07
+
+**Requirements:** a machine with Docker and Docker Compose, a Todoist account, a Google account and a Google Cloud project.
+
+Setup consists of creating a Google service account, a dedicated calendar shared with that account, an optional healthchecks.io check, and two config files (`.env` and `config.yaml`). Finally you start the sync, optionally in dry-run mode first.
+
+### 1. Clone the repository
+
+On the machine that will run the sync:
 
 ```sh
 git clone https://github.com/QuiteChridi/todoist-gcal-sync.git
@@ -81,106 +98,131 @@ cp .env.example .env
 cp config.example.yaml config.yaml
 ```
 
-All later commands run from this folder.
+All following commands run from this folder.
 
-### 2. Todoist API token
-In Todoist, open **Settings → Integrations → Developer** and copy the API
-token to `TODOIST_API_TOKEN` in `.env`.
+### 2. Get your Todoist API token
 
-### 3. Google service account
-1. In the [Google Cloud console](https://console.cloud.google.com/), create a
-   project (or pick one) and enable the **Google Calendar API**.
+In Todoist, open **Settings → Integrations → Developer** and copy the API token to `TODOIST_API_TOKEN` in `.env`.
+
+### 3. Create a Google service account
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create or select a project and enable the **Google Calendar API**.
 2. Under **IAM & Admin → Service accounts**, create a service account. It needs no project roles.
-3. On the service account's **Keys** tab, add a JSON key. Save it as
-   `secrets/service-account.json` in this repo. `secrets/` is gitignored.
-4. Note the service account's email (`…@….iam.gserviceaccount.com`) for the next step.
+3. On the service account's **Keys** tab, add a JSON key and save it as `secrets/service-account.json` in this repository. The `secrets/` folder is gitignored.
+4. Note the service account's email address (`…@….iam.gserviceaccount.com`) for the next step.
 
-### 4. The "Todoist" calendar
-1. In Google Calendar, create a new calendar. 
-3. Under the calendar's **Settings and sharing → Share with specific people**,
-   add the service account's email with **Make changes to events**.
-4. Under **Integrate calendar**, copy the **Calendar ID**
-   (`…@group.calendar.google.com`) to `GOOGLE_CALENDAR_ID` in `.env`.
+### 4. Create the "Todoist" calendar
 
-### 5. healthchecks.io (optional)
-Create a check on [healthchecks.io](https://healthchecks.io/) with a period
-equal to `interval_minutes` in your `config.yaml` and a grace time
-of about 10 minutes, so a single slow or failed cycle doesn't alert. Copy its ping URL to `HEALTHCHECKS_PING_URL` in `.env`.
+1. In Google Calendar, create a new calendar.
+2. Under the calendar's **Settings and sharing → Share with specific people**, add the service account's email with the permission **Make changes to events**.
+3. Under **Integrate calendar**, copy the **Calendar ID** (`…@group.calendar.google.com`) to `GOOGLE_CALENDAR_ID` in `.env`.
 
-### 6. config.yaml
-Adjust your `config.yaml` to you liking. 
+### 5. Set up healthchecks.io (optional)
 
-### 7. Disconnect the native integration
-In Todoist → Settings →
-Integrations → Google Calendar, disconnect it. Then delete the calendar it
-created in Google Calendar (if you just want to try the tool disabeling the calendar is enough as well).
+Create a check on [healthchecks.io](https://healthchecks.io/) with a period equal to `interval_minutes` in `config.yaml` and a grace time of about 10 minutes, so a single slow or failed cycle doesn't trigger an alert. Copy its ping URL to `HEALTHCHECKS_PING_URL` in `.env`. Leave it empty to run without uptime alerts.
 
-### 8. Look at what will be synced first (optional)
-With `dry_run: true` in `config.yaml`:
+### 6. Adjust `config.yaml`
+
+Tune the sync to your liking. See [Configuration](#configuration) for all options.
+
+### 7. Disconnect the built-in integration
+
+In Todoist, open **Settings → Integrations → Google Calendar** and disconnect it. Then delete the calendar it created in Google Calendar. If you only want to try the tool, hiding that calendar is enough.
+
+### 8. Preview the sync (optional)
+
+With `dry_run: true` in `config.yaml`, start the service and follow its logs:
 
 ```sh
 docker compose up -d --build
 docker compose logs -f
 ```
 
-Each cycle logs a `dry run: would …` line for every write it would make and
-writes nothing. Sync tokens aren't advanced in dry-run, so every cycle logs
-the same plan. Check that it matches what you expect.
+Each cycle logs a `dry run: would …` line for every write it would make, and writes nothing. Sync tokens are not advanced in dry-run mode, so every cycle logs the same plan. Check that it matches your expectations.
 
-To check the plan once without Docker, run a single dry-run cycle locally:
+To check the plan once without Docker, run a single dry-run cycle locally with [uv](https://docs.astral.sh/uv/):
 
 ```sh
 uv run python -m todoist_gcal_sync.dry_run --config config.yaml --env .env
 ```
 
-### 9. Switch to live
-If you performed a dry-run, set `dry_run: false` in `config.yaml` and restart:
+### 9. Go live
+
+If you did a dry run, set `dry_run: false` in `config.yaml` and recreate the container:
 
 ```sh
 docker compose up -d --force-recreate
 ```
 
-Otherwise just run:
+Otherwise, start the service directly:
+
 ```sh
 docker compose up -d --build
 ```
 
-`config.yaml` is read once at startup, so every config change needs a
-restart. The first live cycle carries out the plan the dry-run showed.
+The first live cycle carries out the plan the dry run showed.
 
-## Deploying updates
+## Configuration
+
+Secrets and account details live in `.env`, sync behavior in `config.yaml`. Both files are gitignored.
+
+**`.env`**
+
+| Variable | Description |
+| --- | --- |
+| `TODOIST_API_TOKEN` | Your Todoist API token. |
+| `GOOGLE_CALENDAR_ID` | ID of the dedicated calendar shared with the service account. |
+| `HEALTHCHECKS_PING_URL` | Optional healthchecks.io ping URL. Leave empty to disable. |
+| `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | Path to the service-account key for local runs. Docker Compose ignores it and mounts `secrets/service-account.json`. |
+
+**`config.yaml`**
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `default_duration_minutes` | `60` | Event length for timed tasks without a duration. |
+| `interval_minutes` | `1` | Minutes to wait between sync cycles. |
+| `dry_run` | `true` | Log planned writes without making them. |
+| `exclude_projects` | `[]` | Project names (exact, case-sensitive) whose tasks and sub-projects are not synced. Inbox can't be excluded. |
+| `exclude_label` | `nocal` | Tasks with this label are never synced. |
+| `history_window_days` | `30` | Days after completion that a task's event is still kept in sync (max 90, Todoist's history limit). |
+
+`config.yaml` is read once at startup, so every change requires a restart (`docker compose up -d --force-recreate`). See [`config.example.yaml`](config.example.yaml) for details such as quoting project names.
+
+## Updating
 
 ```sh
 git pull && docker compose up -d --build
 ```
 
-The SQLite state (the task↔event mapping, snapshots and sync tokens) lives on
-the `state` named volume, mounted at `/data`. It survives rebuilds and
-restarts. `docker compose down` keeps it as well; only `docker compose down -v`
-deletes it.
+The SQLite state (task ↔ event mapping, snapshots and sync tokens) lives on the `state` named volume, mounted at `/data`. It survives rebuilds, restarts and `docker compose down`. Only `docker compose down -v` deletes it.
 
 ## Operations
 
-- **Logs:** `docker compose logs -f`. A failed cycle logs `cycle failed` with
-  the traceback, sends no ping, and the next cycle runs as usual. Each cycle
-  only records what it has confirmed, so retrying is safe.
-- **Alerts:** if no cycle succeeds within the period plus grace time,
-  healthchecks.io emails you, and emails again when the sync recovers.
-- **Restarts:** the service has `restart: unless-stopped`, so it comes back
-  after a crash or a reboot.
+- **Logs:** `docker compose logs -f`. A failed cycle logs `cycle failed` with the traceback and sends no ping; the next cycle runs as usual.
+- **Alerts:** if no cycle succeeds within the period plus grace time, healthchecks.io emails you, and emails again once the sync recovers.
+- **Restarts:** the service uses `restart: unless-stopped`, so it comes back after a crash or reboot.
 
 ## Troubleshooting
 
-### The service can't read the service-account key
+<details>
+<summary><strong>The service can't read the service-account key</strong></summary>
 
-The service exits at startup with
-`PermissionError: [Errno 13] Permission denied: '/run/secrets/google-service-account.json'`.
+<br>
 
-The container runs as uid 1000 and reads the key through a bind mount, so the
-file must be readable by uid 1000. If your user on the host is uid 1000
-(`id -u`), the default permissions are fine. Otherwise, hand the file to
-uid 1000 and keep it private:
+The service exits at startup with:
+
+```
+PermissionError: [Errno 13] Permission denied: '/run/secrets/google-service-account.json'
+```
+
+The container runs as uid 1000 and reads the key through a bind mount, so the file must be readable by uid 1000. If your host user is uid 1000 (check with `id -u`), the default permissions are fine. Otherwise, hand the file to uid 1000 and keep it private:
 
 ```sh
 sudo chown 1000 secrets/service-account.json && chmod 600 secrets/service-account.json
 ```
+
+</details>
+
+## Contributing
+
+Issues and pull requests are welcome on [GitHub](https://github.com/QuiteChridi/todoist-gcal-sync/issues). If a feature is missing, feel free to build it.
