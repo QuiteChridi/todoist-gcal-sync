@@ -28,6 +28,10 @@ _Avoid_: Link, binding
 The last-synced state of a task or an event, as the sync last wrote or saw it.
 _Avoid_: Cache, last state
 
+**Adoption**:
+Taking on an event that the sync's own earlier write created but that has no mapping, because the state was lost or a cycle failed before recording it. The event is then treated as already synced.
+_Avoid_: Recovery, reclaim, import
+
 **Echo**:
 A change the sync sees that is its own earlier write coming back, not a user change.
 _Avoid_: Loopback, self-change
