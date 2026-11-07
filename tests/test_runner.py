@@ -31,7 +31,7 @@ class FakeSleep:
             raise StopLoop
 
 
-def run(cycle: Callable[[], None], pinger: Pinger, cycles: int, interval_seconds: float = 120) -> FakeSleep:
+def run(cycle: Callable[[], None], pinger: Pinger | None, cycles: int, interval_seconds: float = 120) -> FakeSleep:
     sleep = FakeSleep(cycles)
     with pytest.raises(StopLoop):
         run_forever(cycle, pinger, interval_seconds=interval_seconds, sleep=sleep)
@@ -82,3 +82,14 @@ def test_failed_ping_is_logged_and_the_loop_keeps_going(caplog: pytest.LogCaptur
 
     assert len(cycles_run) == 2
     assert [r.getMessage() for r in caplog.records] == ["healthchecks.io ping failed"] * 2
+
+
+def test_without_a_pinger_cycles_still_run_and_nothing_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    cycles_run: list[int] = []
+
+    with caplog.at_level(logging.WARNING):
+        sleep = run(lambda: cycles_run.append(1), None, cycles=2)
+
+    assert len(cycles_run) == 2
+    assert sleep.waits == [120, 120]
+    assert caplog.records == []

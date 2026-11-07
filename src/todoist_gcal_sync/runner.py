@@ -1,4 +1,5 @@
-"""The long-running service: a sync cycle, a healthchecks.io ping, a wait,
+"""The long-running service: a sync cycle, a healthchecks.io ping (if
+HEALTHCHECKS_PING_URL is set), a wait,
 and again, until the process is stopped:
 
     uv run python -m todoist_gcal_sync.runner [--config config.yaml] [--env .env] [--state state.sqlite]
@@ -15,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn, Protocol
 
-from todoist_gcal_sync.config import ConfigError, load_config, load_secrets
+from todoist_gcal_sync.config import load_config, load_secrets
 from todoist_gcal_sync.engine import run_cycle
 from todoist_gcal_sync.google_calendar import GoogleCalendarAdapter
 from todoist_gcal_sync.healthchecks import HealthchecksPinger
@@ -33,7 +34,7 @@ class Pinger(Protocol):
 
 def run_forever(
     cycle: Callable[[], None],
-    pinger: Pinger,
+    pinger: Pinger | None,
     interval_seconds: float,
     sleep: Callable[[float], None] = time.sleep,
 ) -> NoReturn:
@@ -45,11 +46,12 @@ def run_forever(
             # cycle is safe to retry, so the next one simply tries again.
             log.exception("cycle failed")
         else:
-            try:
-                pinger.ping()
-            except Exception:
-                # The sync itself worked; a missed ping only risks a false alert.
-                log.warning("healthchecks.io ping failed", exc_info=True)
+            if pinger is not None:
+                try:
+                    pinger.ping()
+                except Exception:
+                    # The sync itself worked; a missed ping only risks a false alert.
+                    log.warning("healthchecks.io ping failed", exc_info=True)
         sleep(interval_seconds)
 
 
@@ -63,22 +65,22 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     config = load_config(args.config)
     secrets = load_secrets(args.env)
-    if secrets.healthchecks_ping_url is None:
-        raise ConfigError(f"HEALTHCHECKS_PING_URL is not set in the environment or {args.env}")
 
     todoist = TodoistAdapter.from_token(secrets.todoist_api_token)
     calendar = GoogleCalendarAdapter.from_service_account_file(secrets.service_account_key_file, secrets.calendar_id)
     store = StateStore.open(str(args.state))
+    pinger = None if secrets.healthchecks_ping_url is None else HealthchecksPinger.from_url(secrets.healthchecks_ping_url)
     log.info(
-        "starting: every %d min, %s, state in %s",
+        "starting: every %d min, %s, state in %s, %s",
         config.interval_minutes,
         "dry run" if config.dry_run else "live",
         args.state,
+        "pinging healthchecks.io" if pinger else "no healthchecks.io ping",
     )
 
     run_forever(
         lambda: run_cycle(todoist, calendar, store, config, clock=lambda: datetime.now(UTC)),
-        HealthchecksPinger.from_url(secrets.healthchecks_ping_url),
+        pinger,
         interval_seconds=config.interval_minutes * 60,
     )
 
