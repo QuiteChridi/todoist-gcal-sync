@@ -16,7 +16,7 @@
 
 ## Overview
 
-todoist-gcal-sync keeps your dated Todoist tasks and a dedicated Google Calendar in sync, in both directions. It runs as a Docker Compose service: it performs a sync cycle, waits a configurable interval, and repeats. After each successful cycle it can ping [healthchecks.io](https://healthchecks.io/), so you get an email if the sync ever stops.
+todoist-gcal-sync keeps your dated Todoist tasks and a dedicated Google Calendar in sync, in both directions. It runs as a Docker Compose service: it performs a sync cycle, waits a configurable interval, and repeats. After each successful cycle it can ping [healthchecks.io](https://healthchecks.io/), so you get an email if the sync stops.
 
 I mainly built it for myself because Todoist's built-in Google Calendar integration lacked features I needed. After running it without issues for several weeks, I decided to share it with anyone who faces the same problems.
 
@@ -74,10 +74,9 @@ I mainly built it for myself because Todoist's built-in Google Calendar integrat
 | Feature | Details |
 | --- | --- |
 | Exclusions | Skip whole projects (including their sub-projects) or individual tasks carrying a label (`@nocal` by default). |
-| Conflict handling | When both sides changed, the most recent change wins. |
+| Edits on both sides | If you change a task in Todoist and its event in Google Calendar between two syncs, your most recent change wins. |
 | No duplicate reminders | Synced events have no notifications, so Todoist and Google Calendar don't both remind you. |
-| Private by design | You host it yourself, and no third party gets access to your Todoist or Google account. |
-| Safe retries | Each cycle only records what it has confirmed, so a failed cycle is simply retried on the next run. |
+| Safe Retries | Each cycle only records what it has confirmed, so a failed cycle is retried on the next run. |
 
 ### Current limitations
 
