@@ -18,7 +18,10 @@
 
 todoist-gcal-sync keeps your dated Todoist tasks and a dedicated Google Calendar in sync, in both directions. It runs as a Docker Compose service: it performs a sync cycle, waits a configurable interval, and repeats. After each successful cycle it can ping [healthchecks.io](https://healthchecks.io/), so you get an email if the sync ever stops.
 
-I mainly built it for myself because Todoist's built-in Google Calendar integration lacked features I needed. After running it without issues for several weeks, I decided to share it with anyone who faces the same problems. The code is provided as is. Be aware that it is able to edit and delete your Todoist tasks. It cannot access/modify you Google Calendar, we use a separate calendar for that purpose.
+I mainly built it for myself because Todoist's built-in Google Calendar integration lacked features I needed. After running it without issues for several weeks, I decided to share it with anyone who faces the same problems.
+
+> [!WARNING]
+> The code is provided as is. It can edit and delete your Todoist tasks. It cannot access or modify your other Google calendars, only the dedicated calendar you share with it.
 
 ## Is it right for you?
 
@@ -45,12 +48,15 @@ I mainly built it for myself because Todoist's built-in Google Calendar integrat
 
 ### Todoist → Calendar
 
-- **Dated tasks become events** in a dedicated "Todoist" calendar. Tasks with a time become timed events (using the task's duration, or a configurable default). Tasks with only a date become all-day events.
-- **Changes propagate.** Editing a task's title, date, time or duration updates its event. Deleting a task or removing its date deletes the event.
-- **Completed tasks stay visible.** They get a `✓ ` title prefix and the Basil color, and remain in the calendar for a configurable history window (30 days by default).
-- **Recurring tasks** show only their next occurrence. Completing one leaves a green `✓` history copy at the old date and moves the event to the next occurrence.
-- **Rich event descriptions** include the task's description, project, labels, parent task and a link back to Todoist.
-- **No duplicate reminders.** Synced events have no notifications, so Todoist and Google Calendar don't both remind you.
+| In Todoist you... | In Google Calendar this... |
+| --- | --- |
+| add a date and time to a task | creates a timed event in the dedicated calendar (using the task's duration, or a configurable default) |
+| add only a date to a task | creates an all-day event |
+| change a task's title, date, time or duration | updates its event |
+| delete a task or remove its date | deletes its event |
+| complete a task | adds a `✓ ` title prefix and the **Basil** color, and keeps the event visible for a configurable history window (30 days by default) |
+| complete an occurrence of a recurring task | leaves a green `✓` history copy at the old date and moves the event to the next occurrence |
+| add a description, project, labels or a parent task | shows them in the event description, with a link back to Todoist |
 
 ### Calendar → Todoist
 
@@ -65,19 +71,24 @@ I mainly built it for myself because Todoist's built-in Google Calendar integrat
 
 ### General
 
-- **Exclusions.** Skip whole projects (including their sub-projects) or individual tasks carrying a label (`@nocal` by default).
-- **Conflict handling.** When both sides changed, the most recent change wins.
-- **Private by design.** You host it yourself, and no third party gets access to your Todoist or Google account.
-- **Safe retries.** Each cycle only records what it has confirmed, so a failed cycle is simply retried on the next run.
+| Feature | Details |
+| --- | --- |
+| Exclusions | Skip whole projects (including their sub-projects) or individual tasks carrying a label (`@nocal` by default). |
+| Conflict handling | When both sides changed, the most recent change wins. |
+| No duplicate reminders | Synced events have no notifications, so Todoist and Google Calendar don't both remind you. |
+| Private by design | You host it yourself, and no third party gets access to your Todoist or Google account. |
+| Safe retries | Each cycle only records what it has confirmed, so a failed cycle is simply retried on the next run. |
 
 ### Current limitations
 
-- Only the next occurrence of a recurring task is shown, not all of them.
-- Event descriptions are not synced back to Todoist. Edits to them are overwritten when the task changes.
-- One calendar and one Todoist account only (no per-project calendars).
-- Completed tasks are not deleted from the calendar; they stay for the history window.
-- Changes are not pushed instantly. They appear on the next cycle (every minute in the example config).
-- In shared projects, your tasks and other people's tasks are not distinguished.
+| Limitation | Details |
+| --- | --- |
+| Recurring tasks | Only the next occurrence is shown, not all of them. |
+| Event descriptions | Not synced back to Todoist. Edits to them are overwritten when the task changes. |
+| Accounts and calendars | One calendar and one Todoist account only (no per-project calendars). |
+| Completed tasks | Not deleted from the calendar; they stay for the history window. |
+| Sync delay | Changes are not pushed instantly. They appear on the next cycle (every minute in the example config). |
+| Shared projects | Your tasks and other people's tasks are not distinguished. |
 
 ## Setup
 
@@ -226,3 +237,11 @@ sudo chown 1000 secrets/service-account.json && chmod 600 secrets/service-accoun
 ## Contributing
 
 Issues and pull requests are welcome on [GitHub](https://github.com/QuiteChridi/todoist-gcal-sync/issues). If a feature is missing, feel free to build it.
+
+To work on the code, install [uv](https://docs.astral.sh/uv/), then run the tests and the type checker:
+
+```sh
+uv sync
+uv run pytest
+uv run pyright
+```
