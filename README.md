@@ -18,7 +18,7 @@
 
 todoist-gcal-sync keeps your dated Todoist tasks and a dedicated Google Calendar in sync, in both directions. It runs as a Docker Compose service: it performs a sync cycle, waits a configurable interval, and repeats. After each successful cycle it can ping [healthchecks.io](https://healthchecks.io/), so you get an email if the sync ever stops.
 
-I built it for myself because Todoist's built-in Google Calendar integration lacked features I needed. After running it without issues for several weeks, I decided to share it with anyone who has the same itch.
+I mainly built it for myself because Todoist's built-in Google Calendar integration lacked features I needed. After running it without issues for several weeks, I decided to share it with anyone who faces the same problems. The code is provided as is. Be aware that it is able to edit and delete your Todoist tasks. It cannot access/modify you Google Calendar, we use a separate calendar for that purpose.
 
 ## Is it right for you?
 
@@ -36,9 +36,9 @@ I built it for myself because Todoist's built-in Google Calendar integration lac
 | | todoist-gcal-sync | Todoist built-in |
 | --- | :---: | :---: |
 | Exclude projects and individual tasks | ✅ | ❌ |
-| Mark completed tasks with an event color (two-way, so you can complete tasks from the calendar) | ✅ | ❌ (`✓` prefix only) |
+| Mark completed tasks with an event color (two-way, so you can complete tasks from the calendar) | ✅ | ❌ (`✓` only) |
 | Keep completed occurrences of recurring tasks as history | ✅ | ❌ |
-| Keep your regular calendar events out of Todoist | ✅ | ❌ |
+| Sync your regular calendar events to Todoist | ❌ | ✅ |
 | Hosting | Self-hosted | Managed |
 
 ## Features
@@ -83,7 +83,7 @@ I built it for myself because Todoist's built-in Google Calendar integration lac
 
 > Last updated: 2026-11-07
 
-**Requirements:** a machine with Docker and Docker Compose, a Todoist account, a Google account and a Google Cloud project.
+**Requirements:** a machine with Docker and Docker Compose, a Todoist account and a Google account.
 
 Setup consists of creating a Google service account, a dedicated calendar shared with that account, an optional healthchecks.io check, and two config files (`.env` and `config.yaml`). Finally you start the sync, optionally in dry-run mode first.
 
