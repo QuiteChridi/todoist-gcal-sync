@@ -17,3 +17,4 @@ compose.override.yaml
 .idea/
 .ai/
 .devcontainer/
+.scratch/
