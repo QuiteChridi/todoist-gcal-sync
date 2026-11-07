@@ -1,18 +1,24 @@
-"""What a task's live event looks like: its synced content built from the
-task, and whether a stored event needs a patch to match it.
+"""Both directions of a task's content on the calendar: what a task's event
+shows, and what a task becomes from its event.
+
+Todoist → calendar, every event the sync writes is built here in full: a
+task's live event (completed or not, as the task's checked state decides)
+and the history copy of a completed occurrence. Calendar → Todoist, an edit
+to an event or an event the user created is read back as a task. Only this
+module knows how an event shows the completed color and prefix.
 
 A field added to `Event` is compared here without further code, and saved
 and read back by the snapshot without further code; it only needs a value
-in `event_for` and a translation in the calendar adapter.
+in `live_event` and a translation in the calendar adapter.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from todoist_gcal_sync.config import Config
-from todoist_gcal_sync.domain import Event, Task
+from todoist_gcal_sync.domain import Event, RecurringCompletion, Task
 
 COMPLETED_PREFIX = "✓ "
 COMPLETED_COLOR_ID = "10"
@@ -33,57 +39,120 @@ class Names:
     """Task titles; holds at least the parents of the cycle's changed tasks."""
 
 
-def event_for(task: Task, config: Config, names: Names) -> Event:
-    """The event a dated task should have."""
-    start: datetime | date
-    end: datetime | date
-    if task.due_datetime is None:
-        assert task.due_date is not None
-        start, end = task.due_date, task.due_date + timedelta(days=1)
-    else:
-        # In UTC, because adding to a zoned datetime adds wall-clock time (off
-        # by an hour across a daylight-saving change), and because Python
-        # never finds an ambiguous zoned time equal to a time in another zone,
-        # which would make every cycle patch the event again.
-        start = task.due_datetime.astimezone(UTC)
-        end = start + timedelta(minutes=task.duration_minutes or config.default_duration_minutes)
-    return Event(
-        summary=f"{COMPLETED_PREFIX}{task.content}" if task.checked else task.content,
-        start=start,
-        end=end,
-        description=_description(task, names),
-        default_reminders=False,
-        color_id=COMPLETED_COLOR_ID if task.checked else None,
-        todoist_id=task.id,
-    )
+@dataclass(frozen=True)
+class EventContent:
+    """The content rules of one cycle, built from the config and the cycle's
+    names."""
+
+    config: Config
+    names: Names
+
+    def live_event(self, task: Task, id: str | None = None) -> Event:
+        """The live event a dated task should have; `id` is its stored
+        event's, to patch that one."""
+        start: datetime | date
+        end: datetime | date
+        if task.due_datetime is None:
+            assert task.due_date is not None
+            start, end = task.due_date, task.due_date + timedelta(days=1)
+        else:
+            # In UTC, because adding to a zoned datetime adds wall-clock time
+            # (off by an hour across a daylight-saving change), and because
+            # Python never finds an ambiguous zoned time equal to a time in
+            # another zone, which would make every cycle patch the event again.
+            start = task.due_datetime.astimezone(UTC)
+            end = start + timedelta(minutes=task.duration_minutes or self.config.default_duration_minutes)
+        return Event(
+            summary=f"{COMPLETED_PREFIX}{task.content}" if task.checked else task.content,
+            start=start,
+            end=end,
+            description=self._description(task),
+            default_reminders=False,
+            color_id=COMPLETED_COLOR_ID if task.checked else None,
+            todoist_id=task.id,
+            id=id,
+        )
+
+    def history_copy(self, task: Task, completion: RecurringCompletion) -> Event:
+        """The history copy of the recurring task's completed occurrence."""
+        done = replace(
+            task,
+            due_datetime=completion.due_datetime,
+            due_date=completion.due_date,
+            checked=True,
+            completed_at=completion.completed_at,
+        )
+        return replace(self.live_event(done), history_copy=True)
+
+    def task_after_edit(self, task: Task, listed: Event, synced: Event) -> Task | None:
+        """The task as the user's edits to its event make it, or None if they
+        left the title, time and length as synced.
+
+        `task` and `synced` are the snapshots of the last write.
+        """
+        after = task
+        if listed.summary != synced.summary:
+            after = replace(after, content=listed.summary.removeprefix(COMPLETED_PREFIX))
+        if (listed.start, listed.end) != (synced.start, synced.end):
+            after = self._rescheduled(after, listed)
+        return None if after == task else after
+
+    def task_for_created_event(self, event: Event) -> Task:
+        """The task for an event the user created, which has none yet. Its id
+        is assigned by Todoist."""
+        content = event.summary.removeprefix(COMPLETED_PREFIX) or "(No title)"
+        task = self._rescheduled(Task(id="", content=content), event)
+        if task.due_datetime is not None:
+            # Todoist has no zero-length tasks.
+            minutes = _minutes(event)
+            task = replace(task, duration_minutes=minutes if minutes > 0 else None)
+        return task
+
+    def shows_completed(self, event: Event) -> bool:
+        """Whether the event as listed has the completed color."""
+        return event.color_id == COMPLETED_COLOR_ID
+
+    def needs_patch(self, wanted: Event, synced: Event) -> bool:
+        """Whether the synced event needs a patch to look like `wanted`."""
+        return _content(wanted) != _content(synced)
+
+    def generated_edited(self, listed: Event, synced: Event) -> bool:
+        """Whether the event as the calendar lists it has edits, since it was
+        synced, to the fields the sync generates one way."""
+        return _generated(listed) != _generated(synced)
+
+    def only_generated_edited(self, listed: Event, synced: Event) -> bool:
+        """Whether the generated fields are the only edits to the synced event."""
+        return self.generated_edited(listed, synced) and _two_way(listed) == _two_way(synced)
+
+    def _description(self, task: Task) -> str:
+        lines: list[str] = []
+        if (project := self.names.projects.get(task.project_id or "")) is not None:
+            lines.append(f"Project: {project}")
+        if task.labels:
+            lines.append("Labels: " + ", ".join(f"@{label}" for label in task.labels))
+        if task.parent_id is not None and (parent := self.names.tasks.get(task.parent_id)) is not None:
+            lines.append(f"Parent: {parent}")
+        lines.append(f"https://app.todoist.com/app/task/{task.id}")
+        return "\n\n".join([task.description, "\n".join(lines)] if task.description else ["\n".join(lines)])
+
+    def _rescheduled(self, task: Task, listed: Event) -> Task:
+        if not isinstance(listed.start, datetime):
+            assert isinstance(listed.start, date)
+            # All-day: the duration means nothing, and is kept for a switch back.
+            return replace(task, due_date=listed.start, due_datetime=None)
+        minutes = _minutes(listed)
+        # A task without a length shows the default one, and keeps none.
+        if task.duration_minutes is None and minutes == self.config.default_duration_minutes:
+            duration = None
+        else:
+            duration = minutes
+        return replace(task, due_datetime=listed.start, due_date=None, duration_minutes=duration)
 
 
-def _description(task: Task, names: Names) -> str:
-    lines: list[str] = []
-    if (project := names.projects.get(task.project_id or "")) is not None:
-        lines.append(f"Project: {project}")
-    if task.labels:
-        lines.append("Labels: " + ", ".join(f"@{label}" for label in task.labels))
-    if task.parent_id is not None and (parent := names.tasks.get(task.parent_id)) is not None:
-        lines.append(f"Parent: {parent}")
-    lines.append(f"https://app.todoist.com/app/task/{task.id}")
-    return "\n\n".join([task.description, "\n".join(lines)] if task.description else ["\n".join(lines)])
-
-
-def needs_patch(wanted: Event, synced: Event) -> bool:
-    """Whether the synced event needs a patch to look like `wanted`."""
-    return _content(wanted) != _content(synced)
-
-
-def generated_edited(listed: Event, synced: Event) -> bool:
-    """Whether the event as the calendar lists it has edits, since it was
-    synced, to the fields the sync generates one way."""
-    return _generated(listed) != _generated(synced)
-
-
-def only_generated_edited(listed: Event, synced: Event) -> bool:
-    """Whether the generated fields are the only edits to the synced event."""
-    return generated_edited(listed, synced) and _two_way(listed) == _two_way(synced)
+def _minutes(event: Event) -> int:
+    assert isinstance(event.start, datetime) and isinstance(event.end, datetime)
+    return int((event.end - event.start).total_seconds() // 60)
 
 
 def _content(event: Event) -> dict[str, Any]:

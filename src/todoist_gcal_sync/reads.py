@@ -24,7 +24,7 @@ from todoist_gcal_sync.domain import (
     SyncTokenExpired,
     Task,
 )
-from todoist_gcal_sync.event_content import Names
+from todoist_gcal_sync.event_content import EventContent, Names
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.scope import excluded_project_ids
 from todoist_gcal_sync.state import StateStore, Synced
@@ -85,7 +85,8 @@ class Context:
 
     now: datetime
     config: Config
-    names: Names
+    content: EventContent
+    """Builds every event the cycle writes, and reads edits back as tasks."""
     excluded_projects: frozenset[str]
 
 
@@ -139,7 +140,9 @@ def observe(todoist: TodoistPort, calendar: CalendarPort, store: StateStore, con
     context = Context(
         now=now,
         config=config,
-        names=_names(todoist, task_changes.tasks, sync_items, projects) if needs_names else Names(),
+        content=EventContent(
+            config, _names(todoist, task_changes.tasks, sync_items, projects) if needs_names else Names()
+        ),
         excluded_projects=excluded_project_ids(config, projects) if needs_names else frozenset(),
     )
     return Observation(

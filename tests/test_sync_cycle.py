@@ -10,7 +10,7 @@ from fakes import CalendarUnavailable, FakeCalendar, FakeTodoist
 from todoist_gcal_sync.config import Config, load_config
 from todoist_gcal_sync.domain import Task
 from todoist_gcal_sync.engine import run_cycle
-from todoist_gcal_sync.event_content import Names, event_for
+from todoist_gcal_sync.event_content import EventContent, Names
 from todoist_gcal_sync.state import StateStore
 
 NOW = datetime(2026, 10, 17, 8, 0, tzinfo=UTC)
@@ -1950,7 +1950,7 @@ def test_an_edited_history_copy_with_a_duplicate_plans_the_same_writes_in_a_dry_
 def test_a_retried_cycle_adopts_an_event_inserted_before_its_mapping_was_recorded(world: World) -> None:
     world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
     # The insert succeeded, but the cycle died before recording it.
-    world.calendar.insert_event(event_for(_only_task(world), world.config, Names()))
+    world.calendar.insert_event(EventContent(world.config, Names()).live_event(_only_task(world)))
 
     world.cycle()
 

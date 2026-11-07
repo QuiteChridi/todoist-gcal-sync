@@ -12,12 +12,12 @@ has to make up a result.
 """
 
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Protocol
 
 from todoist_gcal_sync.config import Config
 from todoist_gcal_sync.domain import Event, HistoryCopy, Task
+from todoist_gcal_sync.event_content import EventContent
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.state import StateStore
 
@@ -162,8 +162,8 @@ class CreateTaskForEvent:
 
     task: Task
     event: Event
-    event_for: Callable[[Task], Event]
-    """The event the created task should have."""
+    content: EventContent
+    """Builds the event of the created task."""
 
     def describe(self) -> str:
         return f"create Inbox task {self.task.content!r} for new event {self.event.id}"
@@ -173,7 +173,7 @@ class CreateTaskForEvent:
         # Mapped before the patch, so a retry after a failed patch doesn't
         # create the task again; the next listing of the task finishes the patch.
         store.record_synced(created, self.event)
-        patched = calendar.patch_event(replace(self.event_for(created), id=self.event.id))
+        patched = calendar.patch_event(self.content.live_event(created, id=self.event.id))
         store.record_synced(created, patched)
 
 
