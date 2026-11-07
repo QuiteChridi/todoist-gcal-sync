@@ -245,10 +245,14 @@ sudo chown 1000 secrets/service-account.json && chmod 600 secrets/service-accoun
 
 Issues and pull requests are welcome on [GitHub](https://github.com/QuiteChridi/todoist-gcal-sync/issues). If a feature is missing, feel free to build it.
 
-To work on the code, install [uv](https://docs.astral.sh/uv/), then run the tests and the type checker:
+To work on the code, install [uv](https://docs.astral.sh/uv/), then run the linter, the formatter check, the type checker and the tests. CI runs the same checks on every push to `main` and every pull request:
 
 ```sh
 uv sync
-uv run pytest
+uv run ruff check
+uv run ruff format --check
 uv run pyright
+uv run pytest
 ```
+
+`uv run ruff check --fix` and `uv run ruff format` fix most findings.
