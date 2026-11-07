@@ -14,7 +14,7 @@ The first public version.
 - An optional healthchecks.io ping after each successful cycle (`HEALTHCHECKS_PING_URL`), so you get an email if the sync stops.
 - Dry-run mode (`dry_run: true`, or `python -m todoist_gcal_sync.dry_run`) that logs the planned writes without making them.
 - Exclusion of whole projects (with their sub-projects) and of tasks carrying a label (`@nocal` by default).
-- Completed tasks keep their event, marked with a `✓` prefix and the completed color (Basil), for a history window (30 days by default). Completed occurrences of recurring tasks leave a history copy at the old date.
+- Completed tasks keep their event, marked with a configurable prefix (default `✓`) and the completed color (default Basil), for a history window (30 days by default). After that the task remains unsynced in the calendar. Completed occurrences of recurring tasks leave a history copy at the old date.
 - Calendar edits flow back to Todoist: moving, resizing, renaming, setting the completed color, deleting and creating events.
 - Conflict resolution: when a task and its event both change between two cycles, the most recent change wins.
 - Recovery from an expired sync token (410) and from lost state, without duplicating events.

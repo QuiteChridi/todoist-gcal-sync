@@ -94,6 +94,12 @@ class HistoryCopy:
     task_id: str
     occurrence: str
     event: Event
+    title: str
+    """The task's title when the occurrence was completed, without the
+    completed prefix, so the copy can be repainted in another one."""
+    completed_at: datetime
+    """When the occurrence was completed, which decides whether the copy is
+    still in the history window."""
 
 
 @dataclass(frozen=True)

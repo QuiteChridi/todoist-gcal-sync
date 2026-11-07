@@ -14,6 +14,22 @@ class ConfigError(ValueError):
     pass
 
 
+EVENT_COLORS = {
+    "lavender": "1",
+    "sage": "2",
+    "grape": "3",
+    "flamingo": "4",
+    "banana": "5",
+    "tangerine": "6",
+    "peacock": "7",
+    "graphite": "8",
+    "blueberry": "9",
+    "basil": "10",
+    "tomato": "11",
+}
+"""Google Calendar's event colors by name, with their color ids."""
+
+
 @dataclass(frozen=True)
 class Config:
     default_duration_minutes: int = 60
@@ -26,6 +42,10 @@ class Config:
     Todoist's completed-tasks endpoint answers for."""
     exclude_label: str = "nocal"
     """Tasks with this label (without the `@`) are not synced."""
+    completed_color: str = EVENT_COLORS["basil"]
+    """The completed color, as a Google color id."""
+    completed_prefix: str = "✓"
+    """The completed prefix, without the space before the title; empty for none."""
 
 
 def load_config(path: Path) -> Config:
@@ -36,7 +56,16 @@ def load_config(path: Path) -> Config:
 
     if "calendar_id" in data:
         raise ConfigError(f"{path}: calendar_id has moved to .env as GOOGLE_CALENDAR_ID")
-    unknown = set(data) - {"default_duration_minutes", "interval_minutes", "dry_run", "exclude_projects", "exclude_label", "history_window_days"}
+    unknown = set(data) - {
+        "default_duration_minutes",
+        "interval_minutes",
+        "dry_run",
+        "exclude_projects",
+        "exclude_label",
+        "history_window_days",
+        "completed_color",
+        "completed_prefix",
+    }
     if unknown:
         raise ConfigError(f"{path}: unknown keys: {', '.join(sorted(unknown))}")
 
@@ -71,6 +100,14 @@ def load_config(path: Path) -> Config:
     if not isinstance(label, str) or not label or " " in label:
         raise ConfigError(f"{path}: exclude_label must be a label name")
 
+    color = data.get("completed_color", "basil")
+    if not isinstance(color, str) or color.casefold() not in EVENT_COLORS:
+        raise ConfigError(f"{path}: completed_color must be one of {', '.join(EVENT_COLORS)}")
+
+    prefix = data.get("completed_prefix", "✓")
+    if not isinstance(prefix, str):
+        raise ConfigError(f"{path}: completed_prefix must be a string; use \"\" for none")
+
     return Config(
         default_duration_minutes=duration,
         interval_minutes=interval,
@@ -78,6 +115,8 @@ def load_config(path: Path) -> Config:
         history_window_days=history_window,
         exclude_projects=names,
         exclude_label=label,
+        completed_color=EVENT_COLORS[color.casefold()],
+        completed_prefix=prefix.strip(),
     )
 
 

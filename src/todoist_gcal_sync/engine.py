@@ -30,6 +30,7 @@ from todoist_gcal_sync.writes import (
     PatchEventForTask,
     RemoveDueDateForDeletedEvent,
     ReopenTaskFromEvent,
+    RepaintHistoryCopy,
     RestoreHistoryCopy,
     UpdateTaskFromEvent,
     writes_for,
@@ -63,7 +64,7 @@ def run_cycle(
 def _reconcile(sync_item: SyncItem, context: Context) -> list[Intent]:
     """Decide the writes that bring the sync item's sides together. Adoptions
     come first, so the store knows the adopted events before the other writes."""
-    return [*_adoptions(sync_item), *_restored_history_copies(sync_item, context), *_rules(sync_item, context)]
+    return [*_adoptions(sync_item), *_known_history_copies(sync_item, context), *_rules(sync_item, context)]
 
 
 def _adoptions(sync_item: SyncItem) -> list[Intent]:
@@ -74,13 +75,23 @@ def _adoptions(sync_item: SyncItem) -> list[Intent]:
     return [*intents, *(AdoptHistoryCopy(copy) for copy in sync_item.adopted_copies)]
 
 
-def _restored_history_copies(sync_item: SyncItem, context: Context) -> list[Intent]:
-    """History copies are never edited: restore each one the user changed."""
-    return [
-        RestoreHistoryCopy(listed.copy.task_id, listed.copy.occurrence, listed.copy.event)
-        for listed in sync_item.history_copies
-        if listed.edit is not None and context.content.needs_patch(listed.copy.event, listed.edit)
-    ]
+def _known_history_copies(sync_item: SyncItem, context: Context) -> list[Intent]:
+    """History copies are never edited: restore each one the user changed.
+    When the rules changed, each copy in the history window is repainted too."""
+    content = context.content
+    cutoff = context.now - timedelta(days=context.config.history_window_days)
+    intents: list[Intent] = []
+    for listed in sync_item.history_copies:
+        copy = listed.copy
+        wanted = copy.event
+        if context.rules_changed and copy.completed_at >= cutoff:
+            wanted = content.repainted_history_copy(copy)
+        if listed.edit is not None:
+            if content.needs_patch(wanted, listed.edit):
+                intents.append(RestoreHistoryCopy(copy, wanted))
+        elif content.needs_patch(wanted, copy.event):
+            intents.append(RepaintHistoryCopy(copy, wanted))
+    return intents
 
 
 def _task_for_created_event(event: Event, context: Context) -> list[Intent]:
@@ -159,7 +170,7 @@ def _calendar_wins(sync_item: SyncItem, context: Context) -> bool:
         return False
     content = context.content
     if task_snapshot.checked:
-        return not content.shows_completed(event)
+        return content.lost_completed_color(event, snapshot)
     return content.shows_completed(event) or content.task_after_edit(task_snapshot, event, snapshot) is not None
 
 
@@ -204,7 +215,7 @@ def _locked_event(task: Task, event: Event, snapshot: Event, context: Context) -
 
     `task` is the task as it is now, so a reopened event shows it as it is."""
     content = context.content
-    if not content.shows_completed(event):
+    if content.lost_completed_color(event, snapshot):
         reopened = replace(task, checked=False, completed_at=None)
         return [ReopenTaskFromEvent(task, content.live_event(reopened, id=snapshot.id))]
     wanted = content.live_event(task, id=snapshot.id)
@@ -240,10 +251,9 @@ def _history_copies(sync_item: SyncItem, task: Task, context: Context) -> list[I
         if completion.completed_at < cutoff:
             continue
         copy = context.content.history_copy(task, completion)
-        occurrence = copy.start.isoformat()
-        if occurrence not in known:
-            known.add(occurrence)
-            intents.append(InsertHistoryCopy(task.id, occurrence, copy))
+        if copy.occurrence not in known:
+            known.add(copy.occurrence)
+            intents.append(InsertHistoryCopy(copy))
     return intents
 
 

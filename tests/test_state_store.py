@@ -1,5 +1,7 @@
+import sqlite3
 from datetime import UTC, date, datetime
 
+from todoist_gcal_sync import snapshot
 from todoist_gcal_sync.domain import Event, HistoryCopy, Task
 from todoist_gcal_sync.state import StateStore, Synced
 
@@ -32,9 +34,12 @@ def test_snapshots_come_back_as_they_were_recorded() -> None:
     assert type(store.synced()["t2"].event.start) is date
 
 
-def test_history_copies_are_stored_with_their_task_and_occurrence() -> None:
+COMPLETED_AT = datetime(2026, 10, 18, 7, 30, tzinfo=UTC)
+
+
+def test_history_copies_are_stored_with_their_task_occurrence_title_and_completion() -> None:
     store = StateStore.open(":memory:")
-    copy = Event(
+    event = Event(
         summary="✓ Water plants",
         start=date(2026, 10, 18),
         end=date(2026, 10, 19),
@@ -42,10 +47,36 @@ def test_history_copies_are_stored_with_their_task_and_occurrence() -> None:
         history_copy=True,
         id="evt9",
     )
+    copy = HistoryCopy("t1", "2026-10-18", event, "Water plants", COMPLETED_AT)
 
-    store.record_history_copy("t1", "2026-10-18", copy)
+    store.record_history_copy(copy)
 
-    assert store.history_copies() == [HistoryCopy("t1", "2026-10-18", copy)]
+    assert store.history_copies() == [copy]
+
+
+def test_history_copies_of_an_older_store_get_their_title_and_completion() -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.execute(
+        "CREATE TABLE history_copies (event_id TEXT PRIMARY KEY, task_id TEXT NOT NULL,"
+        " occurrence TEXT NOT NULL, snapshot TEXT NOT NULL, UNIQUE (task_id, occurrence))"
+    )
+    written = datetime(2026, 10, 18, 7, 31, tzinfo=UTC)
+    event = Event(
+        summary="✓ Water plants",
+        start=date(2026, 10, 18),
+        end=date(2026, 10, 19),
+        color_id="10",
+        todoist_id="t1",
+        history_copy=True,
+        id="evt9",
+        updated=written,
+    )
+    conn.execute("INSERT INTO history_copies VALUES ('evt9', 't1', '2026-10-18', ?)", (snapshot.dumps(event),))
+    conn.commit()
+
+    store = StateStore(conn)
+
+    assert store.history_copies() == [HistoryCopy("t1", "2026-10-18", event, "Water plants", written)]
 
 
 def test_history_copies_outlive_the_tasks_live_event() -> None:
@@ -53,9 +84,13 @@ def test_history_copies_outlive_the_tasks_live_event() -> None:
     task = Task("t1", "Water plants", due_date=date(2026, 10, 19))
     store.record_synced(task, Event(summary="Water plants", start=date(2026, 10, 19), end=date(2026, 10, 20), id="evt1"))
     store.record_history_copy(
-        "t1",
-        "2026-10-18",
-        Event(summary="✓ Water plants", start=date(2026, 10, 18), end=date(2026, 10, 19), history_copy=True, id="evt2"),
+        HistoryCopy(
+            "t1",
+            "2026-10-18",
+            Event(summary="✓ Water plants", start=date(2026, 10, 18), end=date(2026, 10, 19), history_copy=True, id="evt2"),
+            "Water plants",
+            COMPLETED_AT,
+        )
     )
 
     store.forget_task("t1")

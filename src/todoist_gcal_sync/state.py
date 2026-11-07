@@ -3,6 +3,7 @@ last-synced snapshot of each task and each event."""
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from typing import Literal, Self
 
 from todoist_gcal_sync import snapshot
@@ -32,13 +33,19 @@ CREATE TABLE IF NOT EXISTS event_snapshots (
     snapshot TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS history_copies (
-    event_id   TEXT PRIMARY KEY,
-    task_id    TEXT NOT NULL,
-    occurrence TEXT NOT NULL,
-    snapshot   TEXT NOT NULL,
+    event_id     TEXT PRIMARY KEY,
+    task_id      TEXT NOT NULL,
+    occurrence   TEXT NOT NULL,
+    snapshot     TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    completed_at TEXT NOT NULL,
     UNIQUE (task_id, occurrence)
 );
 """
+
+_LEGACY_COMPLETED_PREFIX = "✓ "
+"""The completed prefix of every history copy written before it could be
+configured."""
 
 
 @dataclass(frozen=True)
@@ -53,6 +60,7 @@ class StateStore:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
         self._conn.executescript(_SCHEMA)
+        self._add_history_copy_titles()
 
     @classmethod
     def open(cls, path: str) -> Self:
@@ -92,20 +100,33 @@ class StateStore:
                 (event.id, snapshot.dumps(event)),
             )
 
-    def record_history_copy(self, task_id: str, occurrence: str, event: Event) -> None:
-        """Store a history copy after its insert was confirmed. A history copy
+    def record_history_copy(self, copy: HistoryCopy) -> None:
+        """Store a history copy after its write was confirmed. A history copy
         belongs to its task but outlives the task's live event."""
-        assert event.id is not None
+        assert copy.event.id is not None
         with self._conn:
             self._conn.execute(
-                "INSERT OR REPLACE INTO history_copies (event_id, task_id, occurrence, snapshot) VALUES (?, ?, ?, ?)",
-                (event.id, task_id, occurrence, snapshot.dumps(event)),
+                "INSERT OR REPLACE INTO history_copies"
+                " (event_id, task_id, occurrence, snapshot, title, completed_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    copy.event.id,
+                    copy.task_id,
+                    copy.occurrence,
+                    snapshot.dumps(copy.event),
+                    copy.title,
+                    copy.completed_at.isoformat(),
+                ),
             )
 
     def history_copies(self) -> list[HistoryCopy]:
         """Every history copy as last written."""
-        rows = self._conn.execute("SELECT task_id, occurrence, snapshot FROM history_copies").fetchall()
-        return [HistoryCopy(task_id, occurrence, snapshot.event_from(text)) for task_id, occurrence, text in rows]
+        rows = self._conn.execute(
+            "SELECT task_id, occurrence, snapshot, title, completed_at FROM history_copies"
+        ).fetchall()
+        return [
+            HistoryCopy(task_id, occurrence, snapshot.event_from(text), title, datetime.fromisoformat(completed_at))
+            for task_id, occurrence, text, title, completed_at in rows
+        ]
 
     def synced(self) -> dict[str, Synced]:
         """The snapshots of every mapped task and its event, by task id."""
@@ -117,6 +138,28 @@ class StateStore:
         return {
             task_id: Synced(snapshot.task_from(task), snapshot.event_from(event)) for task_id, task, event in rows
         }
+
+    def _add_history_copy_titles(self) -> None:
+        """Give history copies stored before they kept their title and
+        completion a value for both: the title they show without the prefix
+        they were written with, and their last write as the completion, which
+        was at most a cycle after it."""
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(history_copies)")}
+        if "title" in columns:
+            return
+        with self._conn:
+            self._conn.execute("ALTER TABLE history_copies ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+            self._conn.execute("ALTER TABLE history_copies ADD COLUMN completed_at TEXT NOT NULL DEFAULT ''")
+            for event_id, text in self._conn.execute("SELECT event_id, snapshot FROM history_copies").fetchall():
+                event = snapshot.event_from(text)
+                self._conn.execute(
+                    "UPDATE history_copies SET title = ?, completed_at = ? WHERE event_id = ?",
+                    (
+                        event.summary.removeprefix(_LEGACY_COMPLETED_PREFIX),
+                        _last_written(event).isoformat(),
+                        event_id,
+                    ),
+                )
 
     def mappings(self) -> dict[str, str]:
         """Every mapping, as task id → event id."""
@@ -131,3 +174,12 @@ class StateStore:
             if row is not None:
                 self._conn.execute("DELETE FROM event_snapshots WHERE event_id = ?", (row[0],))
 
+
+def _last_written(event: Event) -> datetime:
+    """When the event was last written, or else the start of its occurrence."""
+    if event.updated is not None:
+        return event.updated
+    if isinstance(event.start, datetime):
+        return event.start
+    assert isinstance(event.start, date)
+    return datetime.combine(event.start, datetime.min.time(), tzinfo=UTC)

@@ -17,6 +17,9 @@ The Todoist fake copies these behaviors of the real API, measured with
 - An `item_update` keeps a recurrence only when `due.string` carries the
   rule. A new date sent without it, even with `is_recurring: true`, makes
   the task a one-off.
+
+Not probed, but documented by Todoist: a full sync lists active tasks only,
+so deleted tasks show up as tombstones in incremental sync alone.
 """
 
 from dataclasses import replace
@@ -131,8 +134,9 @@ class FakeTodoist:
         since = -1 if sync_token is None else int(sync_token)
         changed = [t for t in self._tasks.values() if self._changed_at[t.id] > since]
         if sync_token is None:
-            # Like the real API, a full read lists open tasks only.
-            changed = [t for t in changed if not t.checked]
+            # Like the real API, a full read lists open tasks only, and no
+            # deleted ones.
+            changed = [t for t in changed if not t.checked and not t.is_deleted]
         return TaskChanges(tasks=changed, sync_token=str(self._version))
 
     def completed_tasks(self, since: datetime, until: datetime) -> list[Task]:

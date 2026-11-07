@@ -57,3 +57,31 @@ def test_a_leftover_key_file_path_in_env_is_ignored(tmp_path: Path) -> None:
     secrets = load_secrets(env_file, environ={"GOOGLE_CALENDAR_ID": "cal@group.calendar.google.com"})
 
     assert secrets == Secrets(todoist_api_token="token", calendar_id="cal@group.calendar.google.com")
+
+
+def test_the_completed_color_and_prefix_default_to_basil_and_the_tick_mark(tmp_path: Path) -> None:
+    config = load(tmp_path, "")
+
+    assert (config.completed_color, config.completed_prefix) == ("10", "✓")
+
+
+@pytest.mark.parametrize(("name", "color_id"), [("lavender", "1"), ("Tomato", "11"), ("GRAPHITE", "8")])
+def test_the_completed_color_is_a_google_color_name_in_any_case(tmp_path: Path, name: str, color_id: str) -> None:
+    assert load(tmp_path, f"completed_color: {name}\n").completed_color == color_id
+
+
+@pytest.mark.parametrize("value", ["green", "10", "'10'", "''"])
+def test_an_unknown_completed_color_is_a_config_error_naming_the_valid_colors(tmp_path: Path, value: str) -> None:
+    with pytest.raises(ConfigError, match="completed_color.*lavender, sage, grape.*tomato"):
+        load(tmp_path, f"completed_color: {value}\n")
+
+
+@pytest.mark.parametrize(("value", "prefix"), [("'[done]'", "[done]"), ("' ✓ '", "✓"), ("''", "")])
+def test_the_completed_prefix_is_trimmed_and_may_be_empty(tmp_path: Path, value: str, prefix: str) -> None:
+    assert load(tmp_path, f"completed_prefix: {value}\n").completed_prefix == prefix
+
+
+@pytest.mark.parametrize("value", ["", "5", "[a]"])
+def test_a_completed_prefix_that_is_not_a_string_is_a_config_error(tmp_path: Path, value: str) -> None:
+    with pytest.raises(ConfigError, match="completed_prefix"):
+        load(tmp_path, f"completed_prefix: {value}\n")

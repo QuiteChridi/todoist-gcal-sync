@@ -54,8 +54,8 @@ I mainly built it for myself because Todoist's built-in Google Calendar integrat
 | add only a date to a task | creates an all-day event |
 | change a task's title, date, time or duration | updates its event |
 | delete a task or remove its date | deletes its event |
-| complete a task | adds a `✓ ` title prefix and the **Basil** color, and keeps the event visible for a configurable history window (30 days by default) |
-| complete an occurrence of a recurring task | leaves a green `✓` history copy at the old date and moves the event to the next occurrence |
+| complete a task | gives the event the completed color and title prefix (**Basil** and `✓` by default, both configurable), and keeps it visible for a configurable history window (30 days by default) |
+| complete an occurrence of a recurring task | leaves a history copy in the completed color and with the prefix at the old date, and moves the event to the next occurrence |
 | add a description, project, labels or a parent task | shows them in the event description, with a link back to Todoist |
 
 ### Calendar → Todoist
@@ -65,7 +65,7 @@ I mainly built it for myself because Todoist's built-in Google Calendar integrat
 | move or resize an event | updates the task's due date and duration |
 | switch between all-day and timed | updates the task accordingly |
 | rename an event | renames the task |
-| set the color to **Basil** | completes the task (changing it back reopens it) |
+| set the color to the completed color (**Basil** by default) | completes the task (changing it back reopens it) |
 | delete an event | removes the task's due date, but keeps the task |
 | create a new event | creates a task in your Inbox |
 
@@ -126,6 +126,7 @@ In Todoist, open **Settings → Integrations → Developer** and copy the API to
 1. In Google Calendar, create a new calendar.
 2. Under the calendar's **Settings and sharing → Share with specific people**, add the service account's email with the permission **Make changes to events**.
 3. Under **Integrate calendar**, copy the **Calendar ID** (`…@group.calendar.google.com`) to `GOOGLE_CALENDAR_ID` in `.env`.
+4. Don't give the calendar your completed color (`completed_color`, **Basil** by default), or open tasks will look completed.
 
 ### 5. Set up healthchecks.io (optional)
 
@@ -198,8 +199,10 @@ Docker Compose mounts `secrets/service-account.json` into the container. Local r
 | `exclude_projects` | `[]` | Project names (exact, case-sensitive) whose tasks and sub-projects are not synced. Inbox can't be excluded. |
 | `exclude_label` | `nocal` | Tasks with this label are never synced. |
 | `history_window_days` | `30` | Days after completion that a task's event is still kept in sync (max 90, Todoist's history limit). |
+| `completed_color` | `basil` | Event color of completed tasks: `lavender`, `sage`, `grape`, `flamingo`, `banana`, `tangerine`, `peacock`, `graphite`, `blueberry`, `basil` or `tomato`. Giving an open event this color completes its task. |
+| `completed_prefix` | `✓` | Put in front of completed tasks' event titles; `""` for none. |
 
-`config.yaml` is read once at startup, so every change requires a restart (`docker compose up -d --force-recreate`). See [`config.example.yaml`](config.example.yaml) for details such as quoting project names.
+`config.yaml` is read once at startup, so every change requires a restart (`docker compose up -d --force-recreate`). After a change of `completed_color` or `completed_prefix`, the next cycle repaints the completed events and history copies within the history window, without reopening any task. See [`config.example.yaml`](config.example.yaml) for details such as quoting project names.
 
 ## Updating
 

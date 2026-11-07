@@ -1109,6 +1109,149 @@ def test_a_recurring_task_completed_for_good_turns_green_like_any_task(world: Wo
     assert [(e.summary, e.color_id) for e in live] == [("✓ Water plants", "10")]
 
 
+def _completed_live_event_and_history_copy(world: World, settle: bool = True) -> None:
+    """A completed task, and a recurring task with a history copy that was
+    renamed since, synced; `settle` adds a cycle that sees the echoes."""
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.todoist.add_task("t2", "Water plants", due_date=date(2026, 10, 18), repeat_days=1)
+    world.cycle()
+    world.todoist.complete_task("t1")
+    world.todoist.complete_task("t2")
+    world.cycle()
+    world.todoist.update_task("t2", content="Water the plants")
+    world.cycle()
+    if settle:
+        world.cycle()
+
+
+def _disturb(world: World, disturbance: str) -> None:
+    """Something else that happens in the cycle after a change of the completed color or prefix."""
+    [done] = [e for e in world.calendar.events() if e.todoist_id == "t1"]
+    if disturbance == "410":
+        world.calendar.expire_sync_tokens()
+    elif disturbance == "event edit":
+        world.calendar.user_edits_event(done.id or "", description="my notes", summary="Other")
+    elif disturbance == "both sides edited":
+        world.todoist.update_task("t1", description="from Todoist")
+        world.calendar.now = LATER
+        world.calendar.user_edits_event(done.id or "", summary="Other")
+
+
+@pytest.mark.parametrize(
+    ("before", "change", "prefix"),
+    [
+        ("", {"completed_color": "11"}, "✓ "),
+        ("", {"completed_prefix": "[done]"}, "[done] "),
+        ("", {"completed_prefix": ""}, ""),
+        ("completed_prefix: ''\n", {"completed_prefix": "✓"}, "✓ "),
+    ],
+)
+@pytest.mark.parametrize("disturbance", ["none", "410", "event edit", "both sides edited", "pending echo"])
+def test_changing_the_completed_color_or_prefix_repaints_every_completed_event_and_reopens_nothing(
+    tmp_path: Path, before: str, change: dict[str, str], prefix: str, disturbance: str
+) -> None:
+    world = World(write_config(tmp_path, before))
+    _completed_live_event_and_history_copy(world, settle=disturbance != "pending echo")
+    color = change.get("completed_color", "10")
+
+    world.config = replace(world.config, **change)
+    _disturb(world, disturbance)
+    world.cycle()
+
+    assert {t.id: t.checked for t in world.todoist.tasks()} == {"t1": True, "t2": False}
+    assert _by_day(world) == [
+        (date(2026, 10, 18), f"{prefix}Water plants", color),
+        (TOMORROW_9, f"{prefix}Write report", color),
+        (date(2026, 10, 19), "Water the plants", None),
+    ]
+    _assert_quiet_afterwards(world)
+
+
+def test_changing_the_completed_color_or_prefix_leaves_events_outside_the_history_window_alone(world: World) -> None:
+    _completed_live_event_and_history_copy(world)
+    events = world.calendar.events()
+    world.now = NOW + timedelta(days=40)
+    world.calendar.writes.clear()
+
+    world.config = replace(world.config, completed_color="11", completed_prefix="[done]")
+    world.cycle()
+
+    assert world.calendar.writes == []
+    assert world.calendar.events() == events
+
+
+def test_changing_the_completed_color_or_prefix_repaints_the_history_copies_of_a_deleted_task(world: World) -> None:
+    _completed_live_event_and_history_copy(world)
+    world.todoist.delete_task("t2")
+    world.cycle()
+
+    world.config = replace(world.config, completed_color="11")
+    world.cycle()
+
+    copies = [(e.summary, e.color_id) for e in world.calendar.events() if e.history_copy]
+    assert copies == [("✓ Water plants", "11")]
+    _assert_quiet_afterwards(world)
+
+
+def test_upgrading_with_the_default_completed_color_or_prefix_reads_everything_once_and_writes_nothing(world: World) -> None:
+    _completed_live_event_and_history_copy(world)
+    events = world.calendar.events()
+    # As left by a version whose rules didn't include the completed color and prefix.
+    world.store.set_sync_tokens(
+        todoist=world.store.sync_token("todoist") or "",
+        calendar=world.store.sync_token("calendar") or "",
+        rules_fingerprint="before the completed color and prefix were configurable",
+    )
+    world.calendar.writes.clear()
+
+    world.cycle()
+
+    assert world.calendar.writes == []
+    assert world.calendar.events() == events
+
+
+def test_a_dry_run_plans_the_repaint_and_changes_nothing(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    _completed_live_event_and_history_copy(world)
+    events = world.calendar.events()
+    world.config = replace(world.config, completed_color="11", dry_run=True)
+
+    with caplog.at_level(logging.INFO):
+        world.cycle()
+
+    assert "dry run: would repaint history copy" in caplog.text
+    assert world.calendar.events() == events
+
+
+def test_completed_events_and_history_copies_take_the_configured_color_and_prefix(tmp_path: Path) -> None:
+    world = World(write_config(tmp_path, "completed_color: tomato\ncompleted_prefix: '[done]'\n"))
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.todoist.add_task("t2", "Water plants", due_date=date(2026, 10, 18), repeat_days=1)
+    world.cycle()
+
+    world.todoist.complete_task("t1")
+    world.todoist.complete_task("t2")
+    world.cycle()
+
+    assert _by_day(world) == [
+        (date(2026, 10, 18), "[done] Water plants", "11"),
+        (TOMORROW_9, "[done] Write report", "11"),
+        (date(2026, 10, 19), "Water plants", None),
+    ]
+    _assert_quiet_afterwards(world)
+
+
+def test_an_empty_completed_prefix_leaves_completed_titles_as_they_are(tmp_path: Path) -> None:
+    world = World(write_config(tmp_path, "completed_prefix: ''\n"))
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.todoist.complete_task("t1")
+
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert (event.summary, event.color_id) == ("Write report", "10")
+    _assert_quiet_afterwards(world)
+
+
 # -- calendar edits update the task --
 
 
@@ -1226,6 +1369,32 @@ def test_a_check_prefix_typed_into_an_event_title_is_stripped_from_the_task(worl
     assert _only_task(world).content == "Write the report"
     [event] = world.calendar.events()
     assert event.summary == "Write the report"
+    _assert_quiet_afterwards(world)
+
+
+@pytest.mark.parametrize(
+    ("config", "typed", "title"),
+    [
+        ("", "✓Write the report", "Write the report"),
+        ("", "✓   Write the report", "Write the report"),
+        ("completed_prefix: '[done]'\n", "[done]  Write the report", "Write the report"),
+        ("completed_prefix: '[done]'\n", "✓ Write the report", "✓ Write the report"),
+        ("completed_prefix: ''\n", "✓ Write the report", "✓ Write the report"),
+    ],
+)
+def test_the_configured_prefix_typed_into_an_event_title_is_stripped_with_the_spaces_after_it(
+    tmp_path: Path, config: str, typed: str, title: str
+) -> None:
+    world = World(write_config(tmp_path, config))
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+
+    _edit_event(world, summary=typed)
+    world.cycle()
+
+    assert _only_task(world).content == title
+    [event] = world.calendar.events()
+    assert event.summary == title
     _assert_quiet_afterwards(world)
 
 
@@ -1394,6 +1563,24 @@ def test_giving_an_open_event_the_completed_color_completes_the_task(world: Worl
     assert _only_task(world).checked
     [event] = world.calendar.events()
     assert (event.summary, event.color_id) == ("✓ Write report", "10")
+    _assert_quiet_afterwards(world)
+
+
+def test_after_a_color_change_the_new_color_completes_a_task_and_the_old_one_does_not(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    world.config = replace(world.config, completed_color="11")
+    world.cycle()
+
+    _edit_event(world, color_id="10")
+    world.cycle()
+    assert not _only_task(world).checked
+
+    _edit_event(world, color_id="11")
+    world.cycle()
+    assert _only_task(world).checked
+    [event] = world.calendar.events()
+    assert (event.summary, event.color_id) == ("✓ Write report", "11")
     _assert_quiet_afterwards(world)
 
 

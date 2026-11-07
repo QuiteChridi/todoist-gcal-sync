@@ -27,3 +27,21 @@ exclude_label: nocal
 # Days after completion that a task's event is still kept in sync.
 # max 90 days as todoist does not keep a longer history
 history_window_days: 30
+
+# Event color of completed tasks, one of Google Calendar's event colors:
+# lavender, sage, grape, flamingo, banana, tangerine, peacock, graphite,
+# blueberry, basil or tomato. Giving an open event this color completes its
+# task, and taking it off reopens it. After a change, the next cycle repaints
+# the completed events and history copies within the history window and
+# reopens nothing; older ones keep the old color, which then means nothing.
+# An open event you had already given the new color completes its task the
+# next time it is synced. A change never needs a fresh calendar and state.
+# Don't give the calendar itself this color.
+completed_color: basil
+
+# Put in front of the titles of completed tasks' events; "" for none. Typed
+# into an event title, it is left out of the task's title. After a change,
+# the next cycle repaints the completed events and history copies within the
+# history window and reopens nothing; older ones keep the old prefix. A
+# change never needs a fresh calendar and state.
+completed_prefix: "✓"

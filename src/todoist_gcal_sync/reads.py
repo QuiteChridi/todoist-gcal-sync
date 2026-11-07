@@ -24,7 +24,7 @@ from todoist_gcal_sync.domain import (
     SyncTokenExpired,
     Task,
 )
-from todoist_gcal_sync.event_content import EventContent, Names
+from todoist_gcal_sync.event_content import EventContent, Names, adopted_history_copy
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.scope import excluded_project_ids
 from todoist_gcal_sync.state import StateStore, Synced
@@ -88,6 +88,9 @@ class Context:
     content: EventContent
     """Builds every event the cycle writes, and reads edits back as tasks."""
     excluded_projects: frozenset[str]
+    rules_changed: bool
+    """Whether the rules changed since the last cycle, so every event in the
+    history window is built again, history copies included."""
 
 
 @dataclass(frozen=True)
@@ -115,7 +118,8 @@ def observe(todoist: TodoistPort, calendar: CalendarPort, store: StateStore, con
     # Incremental sync only reports changed tasks, so when the rules changed,
     # read every task once to apply them to tasks that haven't changed since.
     # A full read is safe: mapped tasks equal their snapshots and cause no writes.
-    token = store.sync_token("todoist") if store.rules_fingerprint() == fingerprint else None
+    rules_changed = store.rules_fingerprint() != fingerprint
+    token = None if rules_changed else store.sync_token("todoist")
     task_changes = todoist.fetch_changes(token)
     if token is None:
         # A full read lists open tasks only; completed ones within the
@@ -133,7 +137,15 @@ def observe(todoist: TodoistPort, calendar: CalendarPort, store: StateStore, con
     synced = store.synced()
     completions = _recurring_completions(todoist, task_changes.tasks, synced, now)
     sync_items = _join(
-        task_changes.tasks, event_changes, synced, store.history_copies(), completions, listing_complete=full_listing
+        config,
+        now,
+        task_changes.tasks,
+        event_changes,
+        synced,
+        store.history_copies(),
+        completions,
+        listing_complete=full_listing,
+        rules_changed=rules_changed,
     )
     needs_names = any(_needs_names(item) for item in sync_items)
     projects = todoist.projects() if needs_names else []
@@ -144,6 +156,7 @@ def observe(todoist: TodoistPort, calendar: CalendarPort, store: StateStore, con
             config, _names(todoist, task_changes.tasks, sync_items, projects) if needs_names else Names()
         ),
         excluded_projects=excluded_project_ids(config, projects) if needs_names else frozenset(),
+        rules_changed=rules_changed,
     )
     return Observation(
         sync_items,
@@ -179,6 +192,8 @@ def _rules_fingerprint(config: Config) -> str:
         "exclude_label": config.exclude_label,
         "history_window_days": config.history_window_days,
         "default_duration_minutes": config.default_duration_minutes,
+        "completed_color": config.completed_color,
+        "completed_prefix": config.completed_prefix,
     }
     return hashlib.sha256(json.dumps(rules, sort_keys=True).encode()).hexdigest()
 
@@ -216,15 +231,20 @@ def _recurring_completions(
 
 
 def _join(
+    config: Config,
+    now: datetime,
     tasks: list[Task],
     event_changes: EventChanges,
     synced: dict[str, Synced],
     copies: list[HistoryCopy],
     completions: dict[str, list[RecurringCompletion]],
     listing_complete: bool,
+    rules_changed: bool,
 ) -> list[SyncItem]:
     """Pair each changed task and each changed event with its counterpart
-    through the mapping, and with their snapshots.
+    through the mapping, and with their snapshots. When the rules changed,
+    every task with a history copy gets a sync item, so its copies are
+    repainted even if the task is gone.
 
     A listed event is, in this order: an edit to a known history copy, a
     change to a mapped event, an event the user created (it carries no task
@@ -249,10 +269,10 @@ def _join(
         elif event.todoist_id is None:
             created.append(event)
         elif event.history_copy:
-            # Occurrences are named by their start in UTC, as the copies are written.
-            start = event.start.astimezone(UTC) if isinstance(event.start, datetime) else event.start
+            # Written at the latest when last updated; the best estimate of
+            # its completion there is.
             adopted_copies.setdefault(event.todoist_id, []).append(
-                HistoryCopy(event.todoist_id, start.isoformat(), event)
+                adopted_history_copy(config, event, completed_at=event.updated or now)
             )
         elif event.todoist_id in changed_tasks and event.todoist_id not in synced and event.todoist_id not in adopted:
             # A live event is adopted only for a task read this cycle and
@@ -300,7 +320,13 @@ def _join(
         )
 
     task_ids = dict.fromkeys(
-        [*changed_events, *(known_copies[id].task_id for id in copy_edits), *adopted_copies, *changed_tasks]
+        [
+            *changed_events,
+            *(known_copies[id].task_id for id in copy_edits),
+            *adopted_copies,
+            *changed_tasks,
+            *(copy.task_id for copy in copies if rules_changed),
+        ]
     )
     return [
         *(SyncItem(task_id=None, task=None, task_snapshot=None, event=event, event_snapshot=None) for event in created),

@@ -62,7 +62,7 @@ class AdoptHistoryCopy:
         return f"adopt event {self.copy.event.id} as the history copy of task {self.copy.task_id}"
 
     def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
-        store.record_history_copy(self.copy.task_id, self.copy.occurrence, self.copy.event)
+        store.record_history_copy(self.copy)
 
 
 @dataclass(frozen=True)
@@ -142,17 +142,32 @@ class ReopenTaskFromEvent:
 @dataclass(frozen=True)
 class RestoreHistoryCopy:
     """The user edited a history copy, which is never edited: it is patched
-    back to what was written."""
+    back to `event`, what was written, or repainted in the current
+    completed color and prefix."""
 
-    task_id: str
-    occurrence: str
+    copy: HistoryCopy
     event: Event
 
     def describe(self) -> str:
-        return f"restore edited history copy {self.event.id} ({self.event.summary!r}) of task {self.task_id}"
+        return f"restore edited history copy {self.event.id} ({self.event.summary!r}) of task {self.copy.task_id}"
 
     def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
-        store.record_history_copy(self.task_id, self.occurrence, calendar.patch_event(self.event))
+        store.record_history_copy(replace(self.copy, event=calendar.patch_event(self.event)))
+
+
+@dataclass(frozen=True)
+class RepaintHistoryCopy:
+    """The rules changed, such as the completed color or prefix: the history
+    copy is patched to `event`, its look under the new rules."""
+
+    copy: HistoryCopy
+    event: Event
+
+    def describe(self) -> str:
+        return f"repaint history copy {self.event.id} as {self.event.summary!r} for task {self.copy.task_id}"
+
+    def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
+        store.record_history_copy(replace(self.copy, event=calendar.patch_event(self.event)))
 
 
 @dataclass(frozen=True)
@@ -179,18 +194,17 @@ class CreateTaskForEvent:
 
 @dataclass(frozen=True)
 class InsertHistoryCopy:
-    """An occurrence of a recurring task was completed; `occurrence` names it
-    by the start of its copy."""
+    """An occurrence of a recurring task was completed; the copy's event is
+    not inserted yet."""
 
-    task_id: str
-    occurrence: str
-    event: Event
+    copy: HistoryCopy
 
     def describe(self) -> str:
-        return f"insert history copy {self.event.summary!r} at {self.event.start} for task {self.task_id}"
+        event = self.copy.event
+        return f"insert history copy {event.summary!r} at {event.start} for task {self.copy.task_id}"
 
     def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
-        store.record_history_copy(self.task_id, self.occurrence, calendar.insert_event(self.event))
+        store.record_history_copy(replace(self.copy, event=calendar.insert_event(self.copy.event)))
 
 
 @dataclass(frozen=True)
@@ -241,7 +255,7 @@ class KeepDateAfterEventDeleted:
 
 
 type Intent = (
-    AdoptEvent | AdoptHistoryCopy | CreateTaskForEvent | UpdateTaskFromEvent | CompleteTaskFromEvent | ReopenTaskFromEvent | RestoreHistoryCopy | InsertEventForTask | InsertHistoryCopy | PatchEventForTask | DeleteEventForTask | RemoveDueDateForDeletedEvent | KeepDateAfterEventDeleted
+    AdoptEvent | AdoptHistoryCopy | CreateTaskForEvent | UpdateTaskFromEvent | CompleteTaskFromEvent | ReopenTaskFromEvent | RestoreHistoryCopy | RepaintHistoryCopy | InsertEventForTask | InsertHistoryCopy | PatchEventForTask | DeleteEventForTask | RemoveDueDateForDeletedEvent | KeepDateAfterEventDeleted
 )
 
 
