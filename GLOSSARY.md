@@ -13,11 +13,15 @@ The one event that shows a task's current state, at its current or next due date
 _Avoid_: Main event, current event
 
 **Completed color**:
-Basil, the green that marks a completed task's event. Giving an open event this color completes the task; taking it off a completed event reopens the task.
+The event color that marks a completed task's event, Basil unless configured. Giving an open event this color completes the task; taking it off a completed event reopens the task.
 _Avoid_: Basil, green, done color
 
+**Completed prefix**:
+The mark in front of a completed task's event title, ✓ unless configured. Read back from a title, it is ignored.
+_Avoid_: Check mark, tick
+
 **History copy**:
-A green ✓ event left at the old date when an occurrence of a recurring task is completed. It is a fixed record: every edit to it is overwritten.
+An event in the completed color and with the completed prefix, left at the old date when an occurrence of a recurring task is completed. It is a fixed record: every edit to it is overwritten, and only a change of the completed color or prefix repaints it.
 _Avoid_: Archive event, completed copy
 
 **Mapping**:
