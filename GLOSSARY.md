@@ -24,6 +24,10 @@ _Avoid_: Check mark, tick
 An event in the completed color and with the completed prefix, left at the old date when an occurrence of a recurring task is completed. It is a fixed record: every edit to it is overwritten, and only a change of the completed color or prefix repaints it.
 _Avoid_: Archive event, completed copy
 
+**Floating time**:
+A task's due time with no time zone of its own, such as "9:00" typed in Todoist: wall-clock time wherever the user is. The sync places it in the Todoist account's time zone. A due time with a time zone chosen for the task is a fixed time instead, one exact moment.
+_Avoid_: Local time, naive time
+
 **New-task project**:
 The project that a task created from an event the user created in the calendar goes into, the Inbox unless configured. Every cycle fails while it names no project, more than one, or an excluded one.
 _Avoid_: Default project, target project
