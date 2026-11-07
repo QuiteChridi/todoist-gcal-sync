@@ -45,3 +45,27 @@ completed_color: basil
 # history window and reopens nothing; older ones keep the old prefix. A
 # change never needs a fresh calendar and state.
 completed_prefix: "✓"
+
+# The project that tasks created from calendar events go into. Inbox is your
+# Todoist Inbox, whatever Todoist calls it. Any other name must match exactly,
+# including case, and quoting works as in exclude_projects. While it matches
+# no project, more than one, or an excluded project, every cycle fails before
+# writing anything, so nothing syncs and healthchecks.io alerts you; once
+# fixed, events created meanwhile get their tasks. A change only affects
+# tasks created afterwards: existing tasks stay where they are. A change
+# never needs a fresh calendar and state.
+new_task_project: Inbox
+
+# Whether an event you create in the calendar becomes a task. With false, such
+# events are left alone: no task, and the sync never edits or deletes them.
+# Turning it back on doesn't pick up the events created while it was off,
+# until you change them. A change never needs a fresh calendar and state.
+create_tasks_from_events: true
+
+# Reminders of synced events: none, or default for the calendar's default
+# reminders. Only open events get them; completed events and history copies
+# never have reminders. The sync owns reminders: reminders you set on a
+# synced event yourself are reset on the next cycle. After a change, the next
+# cycle patches every open event. A change never needs a fresh calendar and
+# state.
+event_reminders: none

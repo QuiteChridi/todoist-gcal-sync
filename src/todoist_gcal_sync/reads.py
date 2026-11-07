@@ -26,7 +26,7 @@ from todoist_gcal_sync.domain import (
 )
 from todoist_gcal_sync.event_content import EventContent, Names, adopted_history_copy
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
-from todoist_gcal_sync.scope import excluded_project_ids
+from todoist_gcal_sync.scope import excluded_project_ids, new_task_project
 from todoist_gcal_sync.state import StateStore, Synced
 
 RULES_VERSION = 2
@@ -91,6 +91,9 @@ class Context:
     content: EventContent
     """Builds every event the cycle writes, and reads edits back as tasks."""
     excluded_projects: frozenset[str]
+    new_task_project: Project | None
+    """Where tasks created from calendar events go; None when creating them
+    is off."""
     rules_changed: bool
     """Whether the rules changed since the last cycle, so every event in the
     history window is built again, history copies included."""
@@ -155,7 +158,11 @@ def observe(
         rules_changed=rules_changed,
     )
     needs_names = any(_needs_names(item) for item in sync_items)
-    projects = todoist.projects() if needs_names else []
+    # The new-task project is checked every cycle, so a wrong one fails the
+    # cycle, and alerts, before an event needs it.
+    needs_projects = needs_names or config.create_tasks_from_events
+    projects = todoist.projects() if needs_projects else []
+    excluded = excluded_project_ids(config, projects) if needs_projects else frozenset[str]()
     context = Context(
         now=now,
         config=config,
@@ -163,7 +170,10 @@ def observe(
             config,
             _names(todoist, task_changes.tasks, sync_items, projects) if needs_names else Names(),
         ),
-        excluded_projects=excluded_project_ids(config, projects) if needs_names else frozenset(),
+        excluded_projects=excluded,
+        new_task_project=new_task_project(config, projects, excluded)
+        if config.create_tasks_from_events
+        else None,
         rules_changed=rules_changed,
     )
     return Observation(
@@ -202,6 +212,7 @@ def _rules_fingerprint(config: Config) -> str:
         "default_duration_minutes": config.default_duration_minutes,
         "completed_color": config.completed_color,
         "completed_prefix": config.completed_prefix,
+        "event_reminders": config.event_reminders,
     }
     return hashlib.sha256(json.dumps(rules, sort_keys=True).encode()).hexdigest()
 
@@ -364,7 +375,8 @@ def _named_task(item: SyncItem) -> Task | None:
 
 def _needs_names(item: SyncItem) -> bool:
     """Whether the item changed, so its event may be built from names. An
-    event the user created gets the content of its new Inbox task."""
+    event the user created gets the content of its new task, and needs the
+    project the task goes into."""
     return item.task_id is None or _named_task(item) is not None
 
 

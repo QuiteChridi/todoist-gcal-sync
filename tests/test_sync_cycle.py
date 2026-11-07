@@ -8,9 +8,10 @@ import pytest
 
 from fakes import CalendarUnavailable, FakeCalendar, FakeTodoist
 from todoist_gcal_sync.config import Config, load_config
-from todoist_gcal_sync.domain import Task
+from todoist_gcal_sync.domain import Event, Task
 from todoist_gcal_sync.engine import run_cycle
 from todoist_gcal_sync.event_content import EventContent, Names
+from todoist_gcal_sync.scope import NewTaskProjectError
 from todoist_gcal_sync.state import StateStore
 
 NOW = datetime(2026, 10, 17, 8, 0, tzinfo=UTC)
@@ -867,7 +868,18 @@ def _count_name_reads(world: World) -> list[str]:
     return reads
 
 
-def test_a_cycle_without_changes_reads_no_names(world: World) -> None:
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        # The project list, to check the new-task project.
+        ("", ["projects"]),
+        ("create_tasks_from_events: false\n", []),
+    ],
+)
+def test_a_cycle_without_changes_reads_no_task_titles(
+    tmp_path: Path, config: str, expected: list[str]
+) -> None:
+    world = World(write_config(tmp_path, config))
     world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
     world.cycle()
     world.cycle()
@@ -875,7 +887,7 @@ def test_a_cycle_without_changes_reads_no_names(world: World) -> None:
 
     world.cycle()
 
-    assert reads == []
+    assert reads == expected
 
 
 def test_an_edited_event_reads_the_names_of_its_task_once(world: World) -> None:
@@ -1362,12 +1374,94 @@ def test_an_empty_completed_prefix_leaves_completed_titles_as_they_are(tmp_path:
     _assert_quiet_afterwards(world)
 
 
+# -- reminders --
+
+
+def _reminders(world: World) -> list[tuple[str, bool]]:
+    """Each event's title and whether it uses the calendar's default reminders."""
+    return sorted((e.summary, e.default_reminders) for e in world.calendar.events())
+
+
+def test_with_default_reminders_only_open_live_events_use_them(tmp_path: Path) -> None:
+    world = World(write_config(tmp_path, "event_reminders: default\n"))
+
+    _completed_live_event_and_history_copy(world)
+
+    assert _reminders(world) == [
+        ("Water the plants", True),
+        ("✓ Water plants", False),
+        ("✓ Write report", False),
+    ]
+
+
+@pytest.mark.parametrize(("before", "after"), [("none", "default"), ("default", "none")])
+def test_changing_event_reminders_patches_only_the_open_live_events(
+    tmp_path: Path, before: str, after: str
+) -> None:
+    world = World(write_config(tmp_path, f"event_reminders: {before}\n"))
+    _completed_live_event_and_history_copy(world)
+    world.calendar.writes.clear()
+
+    world.config = write_config(tmp_path, f"event_reminders: {after}\n")
+    world.cycle()
+
+    assert [kind for kind, _ in world.calendar.writes] == ["patch"]
+    assert _reminders(world) == [
+        ("Water the plants", after == "default"),
+        ("✓ Water plants", False),
+        ("✓ Write report", False),
+    ]
+    _assert_quiet_afterwards(world)
+
+
+@pytest.mark.parametrize("reminders", ["none", "default"])
+def test_a_reminder_change_to_a_synced_event_is_overwritten(tmp_path: Path, reminders: str) -> None:
+    world = World(write_config(tmp_path, f"event_reminders: {reminders}\n"))
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+
+    _edit_event(world, default_reminders=reminders != "default")
+    world.cycle()
+
+    assert _reminders(world) == [("Write report", reminders == "default")]
+    _assert_quiet_afterwards(world)
+
+
+def test_upgrading_with_the_default_reminders_and_new_task_project_writes_nothing(
+    world: World,
+) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    _user_creates_event(world)
+    world.cycle()
+    world.cycle()
+    tasks, events = world.todoist.tasks(), world.calendar.events()
+    # As left by a version without the reminders and new-task project options.
+    world.store.set_sync_tokens(
+        todoist=world.store.sync_token("todoist") or "",
+        calendar=world.store.sync_token("calendar") or "",
+        rules_fingerprint="before event_reminders",
+    )
+    world.calendar.writes.clear()
+
+    world.cycle()
+
+    assert world.calendar.writes == []
+    assert (world.todoist.tasks(), world.calendar.events()) == (tasks, events)
+
+
 # -- calendar edits update the task --
 
 
 def _edit_event(world: World, **changes: object) -> None:
     [event] = [e for e in world.calendar.events() if not e.history_copy]
     world.calendar.user_edits_event(event.id or "", **changes)
+
+
+def _user_creates_event(world: World, summary: str = "Dentist") -> Event:
+    """The user creates a one-hour event tomorrow at 9."""
+    return world.calendar.user_creates_event(
+        summary=summary, start=TOMORROW_9, end=TOMORROW_9 + timedelta(hours=1)
+    )
 
 
 def _only_task(world: World) -> Task:
@@ -1623,9 +1717,7 @@ def test_later_cycles_treat_a_created_event_as_a_normal_one(world: World) -> Non
 
 
 def test_a_cycle_that_fails_after_the_task_was_created_is_retried(world: World) -> None:
-    world.calendar.user_creates_event(
-        summary="Dentist", start=TOMORROW_9, end=TOMORROW_9 + timedelta(hours=1)
-    )
+    _user_creates_event(world)
     world.calendar.failing_patch_tasks = {"new1"}
     with pytest.raises(CalendarUnavailable):
         world.cycle()
@@ -1640,14 +1732,12 @@ def test_dry_run_logs_the_planned_task_creation_and_changes_nothing(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     world = World(write_config(tmp_path, "dry_run: true\n"))
-    world.calendar.user_creates_event(
-        summary="Dentist", start=TOMORROW_9, end=TOMORROW_9 + timedelta(hours=1)
-    )
+    _user_creates_event(world)
 
     with caplog.at_level(logging.INFO):
         world.cycle()
 
-    assert "create Inbox task" in caplog.text
+    assert "create task 'Dentist' in 'Inbox'" in caplog.text
     assert world.todoist.tasks() == []
     assert [e.todoist_id for e in world.calendar.events()] == [None]
 
@@ -1674,6 +1764,120 @@ def test_a_new_event_older_than_the_history_window_creates_no_task(world: World)
     world.cycle()
 
     assert [t.content for t in world.todoist.tasks()] == ["Recent"]
+
+
+def test_a_new_event_creates_its_task_in_the_configured_project(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    world = World(write_config(tmp_path, "new_task_project: Calendar\n"))
+    world.todoist.add_project("cal", "Calendar")
+    _user_creates_event(world)
+
+    with caplog.at_level(logging.INFO):
+        world.cycle()
+
+    assert _only_task(world).project_id == "cal"
+    assert "'Calendar'" in caplog.text
+    [event] = world.calendar.events()
+    assert "Project: Calendar" in event.description
+    _assert_quiet_afterwards(world)
+
+
+@pytest.mark.parametrize(
+    ("config", "problem"),
+    [
+        ("new_task_project: Calendar\n", "no project"),
+        ("new_task_project: Work\n", "2 projects"),
+        ("new_task_project: Errands\nexclude_projects: [Private]\n", "excluded"),
+    ],
+)
+def test_a_new_task_project_that_is_missing_ambiguous_or_excluded_fails_the_cycle_without_writes(
+    tmp_path: Path, config: str, problem: str
+) -> None:
+    world = World(write_config(tmp_path, config))
+    world.todoist.add_project("w1", "Work")
+    world.todoist.add_project("w2", "Work")
+    world.todoist.add_project("p", "Private")
+    world.todoist.add_project("e", "Errands", parent_id="p")
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    _user_creates_event(world)
+
+    with pytest.raises(NewTaskProjectError, match=problem):
+        world.cycle()
+
+    assert [t.id for t in world.todoist.tasks()] == ["t1"]
+    assert [e.todoist_id for e in world.calendar.events()] == [None]
+    assert world.calendar.writes == []
+
+    world.todoist.add_project("ok", "Calendar Tasks")
+    world.config = write_config(tmp_path, "new_task_project: Calendar Tasks\n")
+    world.cycle()
+
+    assert sorted((t.content, t.project_id) for t in world.todoist.tasks()) == [
+        ("Dentist", "ok"),
+        ("Write report", "inbox"),
+    ]
+    assert sorted(e.todoist_id or "" for e in world.calendar.events()) == ["new1", "t1"]
+
+
+def test_a_new_task_project_that_was_renamed_fails_the_next_cycle(
+    tmp_path: Path,
+) -> None:
+    world = World(write_config(tmp_path, "new_task_project: Calendar\n"))
+    world.todoist.add_project("cal", "Calendar")
+    _user_creates_event(world)
+    world.cycle()
+
+    world.todoist.add_project("cal", "Appointments")
+    _user_creates_event(world, "Haircut")
+
+    with pytest.raises(NewTaskProjectError, match="no project"):
+        world.cycle()
+    assert [t.content for t in world.todoist.tasks()] == ["Dentist"]
+
+
+def test_with_task_creation_off_a_new_event_gets_no_task_and_is_left_alone(
+    tmp_path: Path,
+) -> None:
+    world = World(
+        write_config(
+            tmp_path, "create_tasks_from_events: false\nnew_task_project: Does not exist\n"
+        )
+    )
+    created = _user_creates_event(world)
+
+    world.cycle()
+    world.calendar.user_edits_event(created.id or "", summary="Dentist at 9")
+    world.cycle()
+
+    assert world.todoist.tasks() == []
+    assert world.calendar.writes == []
+    [event] = world.calendar.events()
+    assert (event.summary, event.todoist_id) == ("Dentist at 9", None)
+
+
+def test_a_new_event_creates_its_task_in_the_todoist_inbox_whatever_it_is_called(
+    world: World,
+) -> None:
+    world.todoist.rename_project("inbox", "Eingang")
+    world.todoist.add_project("mine", "Inbox")
+    _user_creates_event(world)
+
+    world.cycle()
+
+    assert _only_task(world).project_id == "inbox"
+
+
+def test_a_missing_new_task_project_fails_even_a_cycle_without_new_events(
+    tmp_path: Path,
+) -> None:
+    world = World(write_config(tmp_path, "new_task_project: Calendar\n"))
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+
+    with pytest.raises(NewTaskProjectError, match="no project"):
+        world.cycle()
+
+    assert world.calendar.events() == []
 
 
 # -- color and locked events --
@@ -2199,9 +2403,7 @@ def test_a_rebuild_leaves_no_event_for_a_task_that_should_have_none(world: World
 def test_a_rebuild_treats_events_without_a_task_id_as_new(world: World) -> None:
     world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
     world.cycle()
-    world.calendar.user_creates_event(
-        summary="Dentist", start=TOMORROW_9, end=TOMORROW_9 + timedelta(hours=1)
-    )
+    _user_creates_event(world)
     _lose_state(world)
 
     world.cycle()

@@ -260,7 +260,7 @@ def test_projects_are_read_in_full() -> None:
     assert request.data["sync_token"] == "*"
     assert json.loads(request.data["resource_types"]) == ["projects"]
     assert projects == [
-        Project("inbox", "Inbox"),
+        Project("inbox", "Inbox", is_inbox=True),
         Project("work", "Work"),
         Project("q4", "Q4", parent_id="work"),
     ]
@@ -502,7 +502,7 @@ def test_the_recurrence_rule_is_read_from_the_due_date() -> None:
     assert (task.due_string, task.due_lang) == ("every day", "en")
 
 
-def test_create_task_sends_an_item_add_without_a_project_and_returns_the_new_id() -> None:
+def test_create_task_sends_an_item_add_into_the_project_and_returns_the_new_id() -> None:
     transport = FakeTransport()
     transport.answer(_item_add_answer)
     task = Task(
@@ -512,7 +512,7 @@ def test_create_task_sends_an_item_add_without_a_project_and_returns_the_new_id(
         duration_minutes=45,
     )
 
-    created = TodoistAdapter(transport, timezone="Europe/Vienna").create_task(task)
+    created = TodoistAdapter(transport, timezone="Europe/Vienna").create_task(task, "p-cal")
 
     [request] = transport.requests
     assert request.data is not None
@@ -520,11 +520,11 @@ def test_create_task_sends_an_item_add_without_a_project_and_returns_the_new_id(
     assert command["type"] == "item_add"
     assert command["args"] == {
         "content": "Dentist",
+        "project_id": "p-cal",
         "due": {"date": "2026-10-18T11:00:00"},
         "duration": {"amount": 45, "unit": "minute"},
     }
-    assert created.id == "new-id"
-    assert created.content == "Dentist"
+    assert (created.id, created.content, created.project_id) == ("new-id", "Dentist", "p-cal")
 
 
 def _item_add_answer(request: Request) -> Response:

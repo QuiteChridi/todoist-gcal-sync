@@ -45,6 +45,8 @@ class Project:
     id: str
     name: str
     parent_id: str | None = None
+    is_inbox: bool = False
+    """The account's Inbox, which Todoist may show under another name."""
 
 
 @dataclass(frozen=True)
@@ -74,8 +76,8 @@ class Event:
     end: datetime | date
     description: str = ""
     default_reminders: bool = True
-    """Whether the calendar's default notifications apply. The sync turns
-    them off and sets none of its own."""
+    """Whether the calendar's default notifications apply. The sync never
+    sets reminders of its own."""
     color_id: str | None = None
     """The calendar's color id; None is the calendar's own color."""
     todoist_id: str | None = None

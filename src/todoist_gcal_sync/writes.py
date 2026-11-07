@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from typing import Protocol
 
 from todoist_gcal_sync.config import Config
-from todoist_gcal_sync.domain import Event, HistoryCopy, Task
+from todoist_gcal_sync.domain import Event, HistoryCopy, Project, Task
 from todoist_gcal_sync.event_content import EventContent
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.state import StateStore
@@ -172,19 +172,20 @@ class RepaintHistoryCopy:
 
 @dataclass(frozen=True)
 class CreateTaskForEvent:
-    """The user created an event: the Inbox task is created from it, and the
+    """The user created an event: its task is created in `project`, and the
     event gets the task's id and the content generated for it."""
 
     task: Task
+    project: Project
     event: Event
     content: EventContent
     """Builds the event of the created task."""
 
     def describe(self) -> str:
-        return f"create Inbox task {self.task.content!r} for new event {self.event.id}"
+        return f"create task {self.task.content!r} in {self.project.name!r} for new event {self.event.id}"
 
     def carry_out(self, todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> None:
-        created = todoist.create_task(self.task)
+        created = todoist.create_task(self.task, self.project.id)
         # Mapped before the patch, so a retry after a failed patch doesn't
         # create the task again; the next listing of the task finishes the patch.
         store.record_synced(created, self.event)

@@ -5,7 +5,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, get_args
 
 import yaml
 
@@ -29,6 +29,9 @@ EVENT_COLORS = {
 }
 """Google Calendar's event colors by name, with their color ids."""
 
+type EventReminders = Literal["none", "default"]
+"""Whether open events have no reminders, or the calendar's default ones."""
+
 
 @dataclass(frozen=True)
 class Config:
@@ -46,6 +49,13 @@ class Config:
     """The completed color, as a Google color id."""
     completed_prefix: str = "✓"
     """The completed prefix, without the space before the title; empty for none."""
+    new_task_project: str = "Inbox"
+    """The name of the new-task project; `Inbox`, in any case, is the
+    account's Inbox."""
+    create_tasks_from_events: bool = True
+    """Whether an event the user creates in the calendar becomes a task."""
+    event_reminders: EventReminders = "none"
+    """Whether open live events have the calendar's default reminders."""
 
 
 def load_config(path: Path) -> Config:
@@ -65,6 +75,9 @@ def load_config(path: Path) -> Config:
         "history_window_days",
         "completed_color",
         "completed_prefix",
+        "new_task_project",
+        "create_tasks_from_events",
+        "event_reminders",
     }
     if unknown:
         raise ConfigError(f"{path}: unknown keys: {', '.join(sorted(unknown))}")
@@ -81,9 +94,14 @@ def load_config(path: Path) -> Config:
     if history_window > 90:
         raise ConfigError(f"{path}: history_window_days must be at most 90")
 
-    dry_run = data.get("dry_run", False)
-    if not isinstance(dry_run, bool):
-        raise ConfigError(f"{path}: dry_run must be true or false")
+    def boolean(key: str, default: bool) -> bool:
+        value = data.get(key, default)
+        if not isinstance(value, bool):
+            raise ConfigError(f"{path}: {key} must be true or false")
+        return value
+
+    dry_run = boolean("dry_run", False)
+    create_tasks = boolean("create_tasks_from_events", True)
 
     exclude_projects = data.get("exclude_projects", [])
     if not isinstance(exclude_projects, list) or not all(
@@ -109,6 +127,14 @@ def load_config(path: Path) -> Config:
     if not isinstance(prefix, str):
         raise ConfigError(f'{path}: completed_prefix must be a string; use "" for none')
 
+    new_task_project = data.get("new_task_project", "Inbox")
+    if not isinstance(new_task_project, str) or not new_task_project:
+        raise ConfigError(f"{path}: new_task_project must be a project name")
+
+    reminders = data.get("event_reminders", "none")
+    if reminders not in get_args(EventReminders.__value__):
+        raise ConfigError(f"{path}: event_reminders must be none or default")
+
     return Config(
         default_duration_minutes=duration,
         interval_minutes=interval,
@@ -118,6 +144,9 @@ def load_config(path: Path) -> Config:
         exclude_label=label,
         completed_color=EVENT_COLORS[color.casefold()],
         completed_prefix=prefix.strip(),
+        new_task_project=new_task_project,
+        create_tasks_from_events=create_tasks,
+        event_reminders=reminders,
     )
 
 

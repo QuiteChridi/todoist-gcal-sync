@@ -38,9 +38,9 @@ class TodoistPort(Protocol):
         are left out."""
         ...
 
-    def create_task(self, task: Task) -> Task:
-        """Add `task` to the Inbox, whatever its `id` and `project_id` say,
-        and return it as stored, with its id."""
+    def create_task(self, task: Task, project_id: str) -> Task:
+        """Add `task` to the project `project_id`, whatever its `id` and
+        `project_id` say, and return it as stored, with its id."""
         ...
 
     def edit_task(self, before: Task, after: Task) -> None:

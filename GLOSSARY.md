@@ -24,6 +24,10 @@ _Avoid_: Check mark, tick
 An event in the completed color and with the completed prefix, left at the old date when an occurrence of a recurring task is completed. It is a fixed record: every edit to it is overwritten, and only a change of the completed color or prefix repaints it.
 _Avoid_: Archive event, completed copy
 
+**New-task project**:
+The project that a task created from an event the user created in the calendar goes into, the Inbox unless configured. Every cycle fails while it names no project, more than one, or an excluded one.
+_Avoid_: Default project, target project
+
 **Mapping**:
 The record of which task each synced event belongs to.
 _Avoid_: Link, binding

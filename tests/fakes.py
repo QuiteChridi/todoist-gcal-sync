@@ -47,7 +47,7 @@ class FakeTodoist:
         self._version = 0
         self._tasks: dict[str, Task] = {}
         self._changed_at: dict[str, int] = {}
-        self._projects: dict[str, Project] = {INBOX: Project(INBOX, "Inbox")}
+        self._projects: dict[str, Project] = {INBOX: Project(INBOX, "Inbox", is_inbox=True)}
         self._repeat_days: dict[str, int] = {}
         self._created = 0
         self._completions: list[RecurringCompletion] = []
@@ -58,6 +58,9 @@ class FakeTodoist:
 
     def add_project(self, id: str, name: str, parent_id: str | None = None) -> None:
         self._projects[id] = Project(id, name, parent_id)
+
+    def rename_project(self, id: str, name: str) -> None:
+        self._projects[id] = replace(self._projects[id], name=name)
 
     def add_task(
         self,
@@ -160,7 +163,7 @@ class FakeTodoist:
         tasks = {t.id: t for t in self.tasks()}
         return {id: tasks[id].content for id in task_ids if id in tasks}
 
-    def create_task(self, task: Task) -> Task:
+    def create_task(self, task: Task, project_id: str) -> Task:
         self._created += 1
         return self.add_task(
             f"new{self._created}",
@@ -168,7 +171,7 @@ class FakeTodoist:
             due_datetime=task.due_datetime,
             due_date=task.due_date,
             duration_minutes=task.duration_minutes,
-            project_id=task.project_id or INBOX,
+            project_id=project_id,
         )
 
     def edit_task(self, before: Task, after: Task) -> None:

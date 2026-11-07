@@ -99,13 +99,19 @@ def _known_history_copies(sync_item: SyncItem, context: Context) -> list[Intent]
 
 
 def _task_for_created_event(event: Event, context: Context) -> list[Intent]:
-    """The user created the event: it gets an Inbox task, unless it is older
-    than the history window."""
+    """The user created the event: it gets a task in the new-task project,
+    unless creating tasks from events is off or the event is older than the
+    history window."""
+    project = context.new_task_project
+    if project is None:
+        return []
     cutoff = context.now - timedelta(days=context.config.history_window_days)
     if event.start < cutoff if isinstance(event.start, datetime) else event.start < cutoff.date():
         return []
     return [
-        CreateTaskForEvent(context.content.task_for_created_event(event), event, context.content)
+        CreateTaskForEvent(
+            context.content.task_for_created_event(event), project, event, context.content
+        )
     ]
 
 

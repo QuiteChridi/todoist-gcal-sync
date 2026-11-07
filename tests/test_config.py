@@ -103,3 +103,48 @@ def test_a_completed_prefix_that_is_not_a_string_is_a_config_error(
 ) -> None:
     with pytest.raises(ConfigError, match="completed_prefix"):
         load(tmp_path, f"completed_prefix: {value}\n")
+
+
+def test_new_tasks_go_to_the_inbox_and_events_have_no_reminders_by_default(
+    tmp_path: Path,
+) -> None:
+    config = load(tmp_path, "")
+
+    assert config.new_task_project == "Inbox"
+    assert config.create_tasks_from_events is True
+    assert config.event_reminders == "none"
+
+
+def test_the_new_task_project_creation_switch_and_reminders_are_read(tmp_path: Path) -> None:
+    config = load(
+        tmp_path,
+        "new_task_project: Calendar Tasks\n"
+        "create_tasks_from_events: false\n"
+        "event_reminders: default\n",
+    )
+
+    assert config.new_task_project == "Calendar Tasks"
+    assert config.create_tasks_from_events is False
+    assert config.event_reminders == "default"
+
+
+@pytest.mark.parametrize("value", ["''", "5", "[Work]", "null"])
+def test_a_new_task_project_that_is_not_a_project_name_is_a_config_error(
+    tmp_path: Path, value: str
+) -> None:
+    with pytest.raises(ConfigError, match="new_task_project"):
+        load(tmp_path, f"new_task_project: {value}\n")
+
+
+@pytest.mark.parametrize("value", ["'yes'", "1", "null"])
+def test_create_tasks_from_events_must_be_true_or_false(tmp_path: Path, value: str) -> None:
+    with pytest.raises(ConfigError, match="create_tasks_from_events"):
+        load(tmp_path, f"create_tasks_from_events: {value}\n")
+
+
+@pytest.mark.parametrize("value", ["popup", "Default", "true", "10"])
+def test_event_reminders_other_than_none_or_default_is_a_config_error(
+    tmp_path: Path, value: str
+) -> None:
+    with pytest.raises(ConfigError, match="event_reminders must be none or default"):
+        load(tmp_path, f"event_reminders: {value}\n")

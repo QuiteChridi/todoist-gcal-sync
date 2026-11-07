@@ -67,7 +67,7 @@ I mainly built it for myself because Todoist's built-in Google Calendar integrat
 | rename an event | renames the task |
 | set the color to the completed color (**Basil** by default) | completes the task (changing it back reopens it) |
 | delete an event | removes the task's due date, but keeps the task |
-| create a new event | creates a task in your Inbox |
+| create a new event | creates a task in your Inbox, or in a configured project (can be turned off) |
 
 ### General
 
@@ -75,7 +75,7 @@ I mainly built it for myself because Todoist's built-in Google Calendar integrat
 | --- | --- |
 | Exclusions | Skip whole projects (including their sub-projects) or individual tasks carrying a label (`@nocal` by default). |
 | Edits on both sides | If you change a task in Todoist and its event in Google Calendar between two syncs, your most recent change wins. |
-| No duplicate reminders | Synced events have no notifications, so Todoist and Google Calendar don't both remind you. |
+| No duplicate reminders | Synced events have no notifications by default, so Todoist and Google Calendar don't both remind you. Open events can use the calendar's default reminders instead. |
 | Safe Retries | Each cycle only records what it has confirmed, so a failed cycle is retried on the next run. |
 
 ### Current limitations
@@ -201,8 +201,13 @@ Docker Compose mounts `secrets/service-account.json` into the container. Local r
 | `history_window_days` | `30` | Days after completion that a task's event is still kept in sync (max 90, Todoist's history limit). |
 | `completed_color` | `basil` | Event color of completed tasks: `lavender`, `sage`, `grape`, `flamingo`, `banana`, `tangerine`, `peacock`, `graphite`, `blueberry`, `basil` or `tomato`. Giving an open event this color completes its task. |
 | `completed_prefix` | `✓` | Put in front of completed tasks' event titles; `""` for none. |
+| `new_task_project` | `Inbox` | Project that tasks created from calendar events go into: `Inbox`, or another project name (exact, case-sensitive). It must name exactly one project, outside the excluded ones; otherwise every cycle fails. |
+| `create_tasks_from_events` | `true` | Whether an event you create in the calendar becomes a task. With `false`, such events are left alone. |
+| `event_reminders` | `none` | `none` for no reminders, or `default` for the calendar's default reminders on open events. Completed events and history copies never have reminders. |
 
-`config.yaml` is read once at startup, so every change requires a restart (`docker compose up -d --force-recreate`). After a change of `completed_color` or `completed_prefix`, the next cycle repaints the completed events and history copies within the history window, without reopening any task. See [`config.example.yaml`](config.example.yaml) for details such as quoting project names.
+`config.yaml` is read once at startup, so every change requires a restart (`docker compose up -d --force-recreate`). After a change of `completed_color` or `completed_prefix`, the next cycle repaints the completed events and history copies within the history window, without reopening any task. See [`config.example.yaml`](config.example.yaml) for what changing each option does to existing events and tasks, and for details such as quoting project names.
+
+The event description's wording is fixed English text and not configurable: the `Project:`, `Labels:` and `Parent:` lines, and the title `(No title)` that a task created from an untitled event gets.
 
 ## Updating
 

@@ -84,7 +84,7 @@ class TodoistAdapter:
     def projects(self) -> list[Project]:
         body = self._sync("*", ["projects"])
         return [
-            Project(p["id"], p["name"], p.get("parent_id"))
+            Project(p["id"], p["name"], p.get("parent_id"), is_inbox=p.get("inbox_project", False))
             for p in body["projects"]
             if not p["is_deleted"]
         ]
@@ -101,15 +101,15 @@ class TodoistAdapter:
             titles[task_id] = response.body["content"]
         return titles
 
-    def create_task(self, task: Task) -> Task:
-        args: dict[str, Any] = {"content": task.content}
+    def create_task(self, task: Task, project_id: str) -> Task:
+        args: dict[str, Any] = {"content": task.content, "project_id": project_id}
         if task.due_datetime is not None or task.due_date is not None:
             args["due"] = self._due(task)
         if task.duration_minutes is not None:
             args["duration"] = {"amount": task.duration_minutes, "unit": "minute"}
         temp_id = str(uuid.uuid4())
         body = self._commands([{"type": "item_add", "temp_id": temp_id, "args": args}])
-        return replace(task, id=body["temp_id_mapping"][temp_id], project_id=None)
+        return replace(task, id=body["temp_id_mapping"][temp_id], project_id=project_id)
 
     def edit_task(self, before: Task, after: Task) -> None:
         args: dict[str, Any] = {"id": before.id}

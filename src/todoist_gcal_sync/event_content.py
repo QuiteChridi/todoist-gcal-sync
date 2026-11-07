@@ -65,7 +65,8 @@ class EventContent:
             start=start,
             end=end,
             description=self._description(task),
-            default_reminders=False,
+            # A reminder for a task that is done would only nag.
+            default_reminders=self.config.event_reminders == "default" and not task.checked,
             color_id=self.config.completed_color if task.checked else None,
             todoist_id=task.id,
             id=id,
