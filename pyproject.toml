@@ -2,6 +2,10 @@
 name = "todoist-gcal-sync"
 version = "0.1.0"
 description = "Two-way sync between Todoist and a Google Calendar"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Christoph Jungmair" }]
 requires-python = ">=3.14"
 dependencies = [
     "google-auth>=2.62.0",
@@ -9,6 +13,11 @@ dependencies = [
     "requests>=2.34.2",
     "tzdata>=2026.5",
 ]
+
+[project.urls]
+Repository = "https://github.com/QuiteChridi/todoist-gcal-sync"
+Issues = "https://github.com/QuiteChridi/todoist-gcal-sync/issues"
+Changelog = "https://github.com/QuiteChridi/todoist-gcal-sync/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["uv_build>=0.13.1,<0.14.0"]
