@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime
 
-from todoist_gcal_sync.domain import Event, Task
-from todoist_gcal_sync.state import StateStore
+from todoist_gcal_sync.domain import Event, HistoryCopy, Task
+from todoist_gcal_sync.state import StateStore, Synced
 
 
 def test_snapshots_come_back_as_they_were_recorded() -> None:
@@ -28,13 +28,8 @@ def test_snapshots_come_back_as_they_were_recorded() -> None:
     store.record_synced(timed_task, timed_event)
     store.record_synced(all_day_task, all_day_event)
 
-    assert store.synced_task("t1") == timed_task
-    assert store.synced_event("t1") == timed_event
-    assert store.synced_task("t2") == all_day_task
-    synced_all_day = store.synced_event("t2")
-    assert synced_all_day == all_day_event
-    assert synced_all_day is not None and type(synced_all_day.start) is date
-
+    assert store.synced() == {"t1": Synced(timed_task, timed_event), "t2": Synced(all_day_task, all_day_event)}
+    assert type(store.synced()["t2"].event.start) is date
 
 
 def test_history_copies_are_stored_with_their_task_and_occurrence() -> None:
@@ -50,8 +45,7 @@ def test_history_copies_are_stored_with_their_task_and_occurrence() -> None:
 
     store.record_history_copy("t1", "2026-10-18", copy)
 
-    assert store.history_occurrences("t1") == {"2026-10-18"}
-    assert store.history_occurrences("t2") == set()
+    assert store.history_copies() == [HistoryCopy("t1", "2026-10-18", copy)]
 
 
 def test_history_copies_outlive_the_tasks_live_event() -> None:
@@ -66,4 +60,5 @@ def test_history_copies_outlive_the_tasks_live_event() -> None:
 
     store.forget_task("t1")
 
-    assert store.history_occurrences("t1") == {"2026-10-18"}
+    assert store.synced() == {}
+    assert [(c.task_id, c.occurrence) for c in store.history_copies()] == [("t1", "2026-10-18")]

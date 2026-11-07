@@ -767,6 +767,41 @@ def test_an_unchanged_scope_does_not_read_all_of_todoist_again(world: World) -> 
     assert tokens[0] is not None
 
 
+def _count_name_reads(world: World) -> list[str]:
+    """Records each read of project names and task titles from Todoist."""
+    reads: list[str] = []
+    projects, task_titles = world.todoist.projects, world.todoist.task_titles
+    world.todoist.projects = lambda: (reads.append("projects"), projects())[1]  # type: ignore[method-assign]
+    world.todoist.task_titles = lambda ids: (reads.append(f"titles {','.join(ids)}"), task_titles(ids))[1]  # type: ignore[method-assign]
+    return reads
+
+
+def test_a_cycle_without_changes_reads_no_names(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    world.cycle()
+    reads = _count_name_reads(world)
+
+    world.cycle()
+
+    assert reads == []
+
+
+def test_an_edited_event_reads_the_names_of_its_task_once(world: World) -> None:
+    world.todoist.add_task("p", "Write report")
+    world.todoist.add_task("t1", "Outline", due_datetime=TOMORROW_9, parent_id="p")
+    world.todoist.add_task("t2", "Draft", due_datetime=TOMORROW_9, parent_id="p")
+    world.cycle()
+    world.cycle()
+    reads = _count_name_reads(world)
+
+    for event in world.calendar.events():
+        world.calendar.user_edits_event(event.id or "", summary=f"{event.summary}!")
+    world.cycle()
+
+    assert reads == ["projects", "titles p"]
+
+
 def test_exclude_label_matches_regardless_of_case(world: World) -> None:
     world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9, labels=("NoCal",))
 
@@ -1281,8 +1316,9 @@ def test_a_new_all_day_event_creates_a_date_only_task(world: World) -> None:
 def test_later_cycles_treat_a_created_event_as_a_normal_one(world: World) -> None:
     world.calendar.user_creates_event(summary="Dentist", start=TOMORROW_9, end=TOMORROW_9 + timedelta(minutes=45))
     world.cycle()
-    world.cycle()  # Todoist reports the new task; its event gets the full description
-    tasks, events = world.todoist.tasks(), world.calendar.events()
+    events = world.calendar.events()
+    assert "Project: Inbox" in events[0].description
+    tasks = world.todoist.tasks()
     world.calendar.writes.clear()
 
     world.cycle()
@@ -1290,7 +1326,6 @@ def test_later_cycles_treat_a_created_event_as_a_normal_one(world: World) -> Non
     assert world.todoist.tasks() == tasks
     assert world.calendar.events() == events
     assert world.calendar.writes == []
-    assert "Project: Inbox" in events[0].description
 
     world.calendar.user_edits_event(events[0].id or "", summary="Dentist!")
     world.cycle()
@@ -1500,8 +1535,7 @@ def test_the_snapshot_of_a_completed_task_keeps_todoists_completed_at(world: Wor
     world.now = NOW + timedelta(minutes=9)
     world.cycle()
 
-    snapshot = world.store.synced_task("t1")
-    assert snapshot is not None
+    snapshot = world.store.synced()["t1"].task
     assert snapshot.completed_at == NOW + timedelta(minutes=5)
 
 
@@ -1830,7 +1864,6 @@ def test_a_rebuild_treats_events_without_a_task_id_as_new(world: World) -> None:
     _lose_state(world)
 
     world.cycle()
-    world.cycle()  # Todoist reports the new task; its event gets the full description
 
     assert sorted(t.content for t in world.todoist.tasks()) == ["Dentist", "Write report"]
     assert sorted(e.summary for e in world.calendar.events()) == ["Dentist", "Write report"]
@@ -1855,6 +1888,63 @@ def test_a_rebuild_in_dry_run_logs_the_adoption_and_changes_nothing(
     assert world.calendar.events() == events
     assert world.calendar.writes == []
     assert world.store.mappings() == {}
+
+
+def _planned_writes(caplog: pytest.LogCaptureFixture) -> list[str]:
+    writes = [r.getMessage().removeprefix("dry run: would ") for r in caplog.records if r.name.endswith(".writes")]
+    caplog.clear()
+    return writes
+
+
+def test_a_rebuild_plans_the_same_writes_in_a_dry_run_as_live_for_an_edited_history_copy(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+    world.todoist.now = LATER
+    world.todoist.complete_task("t1")
+    world.cycle()
+    [copy] = [e for e in world.calendar.events() if e.history_copy]
+    _lose_state(world)
+    world.calendar.user_edits_event(copy.id or "", summary="Mine")
+
+    with caplog.at_level(logging.INFO):
+        world.config = replace(world.config, dry_run=True)
+        world.cycle()
+        planned = _planned_writes(caplog)
+        world.config = replace(world.config, dry_run=False)
+        world.cycle()
+        performed = _planned_writes(caplog)
+
+    assert any("adopt event" in write for write in planned)
+    assert planned == performed
+
+
+def test_an_edited_history_copy_with_a_duplicate_plans_the_same_writes_in_a_dry_run_as_live(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.todoist.add_task("t1", "Water plants", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+    world.todoist.now = LATER
+    world.todoist.complete_task("t1")
+    world.cycle()
+    [copy] = [e for e in world.calendar.events() if e.history_copy]
+    # Duplicating the copy in the calendar keeps its task id and marker.
+    world.calendar.user_creates_event(
+        summary=copy.summary, start=copy.start, end=copy.end, todoist_id="t1", history_copy=True
+    )
+    world.calendar.user_edits_event(copy.id or "", summary="Mine")
+
+    with caplog.at_level(logging.INFO):
+        world.config = replace(world.config, dry_run=True)
+        world.cycle()
+        planned = _planned_writes(caplog)
+        world.config = replace(world.config, dry_run=False)
+        world.cycle()
+        performed = _planned_writes(caplog)
+
+    assert any("restore edited history copy" in write for write in planned)
+    assert planned == performed
 
 
 def test_a_retried_cycle_adopts_an_event_inserted_before_its_mapping_was_recorded(world: World) -> None:

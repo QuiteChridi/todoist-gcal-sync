@@ -2,6 +2,7 @@
 last-synced snapshot of each task and each event."""
 
 import sqlite3
+from dataclasses import dataclass
 from typing import Literal, Self
 
 from todoist_gcal_sync import snapshot
@@ -40,6 +41,14 @@ CREATE TABLE IF NOT EXISTS history_copies (
 """
 
 
+@dataclass(frozen=True)
+class Synced:
+    """A mapped task and its event, as the last confirmed write left them."""
+
+    task: Task
+    event: Event
+
+
 class StateStore:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
@@ -66,15 +75,6 @@ class StateStore:
                 [("todoist", todoist), ("calendar", calendar)],
             )
 
-    def synced_event(self, task_id: str) -> Event | None:
-        """The task's event as it was last written, or None if it has none."""
-        row = self._conn.execute(
-            "SELECT s.snapshot FROM mappings m JOIN event_snapshots s ON s.event_id = m.event_id"
-            " WHERE m.task_id = ?",
-            (task_id,),
-        ).fetchone()
-        return None if row is None else snapshot.event_from(row[0])
-
     def record_synced(self, task: Task, event: Event) -> None:
         """Store the mapping and both snapshots after a confirmed write."""
         assert event.id is not None
@@ -92,12 +92,6 @@ class StateStore:
                 (event.id, snapshot.dumps(event)),
             )
 
-    def history_occurrences(self, task_id: str) -> set[str]:
-        """The occurrences of the task that already have a history copy,
-        each named by the start of its copy."""
-        rows = self._conn.execute("SELECT occurrence FROM history_copies WHERE task_id = ?", (task_id,))
-        return {row[0] for row in rows}
-
     def record_history_copy(self, task_id: str, occurrence: str, event: Event) -> None:
         """Store a history copy after its insert was confirmed. A history copy
         belongs to its task but outlives the task's live event."""
@@ -108,18 +102,21 @@ class StateStore:
                 (event.id, task_id, occurrence, snapshot.dumps(event)),
             )
 
-    def history_copy(self, event_id: str) -> HistoryCopy | None:
-        """The history copy with this event id as last written, or None if
-        the event is not a history copy."""
-        row = self._conn.execute(
-            "SELECT task_id, occurrence, snapshot FROM history_copies WHERE event_id = ?", (event_id,)
-        ).fetchone()
-        return None if row is None else HistoryCopy(row[0], row[1], snapshot.event_from(row[2]))
+    def history_copies(self) -> list[HistoryCopy]:
+        """Every history copy as last written."""
+        rows = self._conn.execute("SELECT task_id, occurrence, snapshot FROM history_copies").fetchall()
+        return [HistoryCopy(task_id, occurrence, snapshot.event_from(text)) for task_id, occurrence, text in rows]
 
-    def synced_task(self, task_id: str) -> Task | None:
-        """The task as it was when its event was last written, or None."""
-        row = self._conn.execute("SELECT snapshot FROM task_snapshots WHERE task_id = ?", (task_id,)).fetchone()
-        return None if row is None else snapshot.task_from(row[0])
+    def synced(self) -> dict[str, Synced]:
+        """The snapshots of every mapped task and its event, by task id."""
+        rows = self._conn.execute(
+            "SELECT m.task_id, t.snapshot, e.snapshot FROM mappings m"
+            " JOIN task_snapshots t ON t.task_id = m.task_id"
+            " JOIN event_snapshots e ON e.event_id = m.event_id"
+        ).fetchall()
+        return {
+            task_id: Synced(snapshot.task_from(task), snapshot.event_from(event)) for task_id, task, event in rows
+        }
 
     def mappings(self) -> dict[str, str]:
         """Every mapping, as task id → event id."""
