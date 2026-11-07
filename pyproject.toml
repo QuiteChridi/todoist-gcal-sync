@@ -27,6 +27,7 @@ build-backend = "uv_build"
 dev = [
     "pyright>=1.1.414",
     "pytest>=9.1.1",
+    "ruff>=0.17.4",
     "types-pyyaml>=6.0.12.20260906",
     "types-requests>=2.33.0.20261006",
 ]
@@ -38,3 +39,11 @@ testpaths = ["tests"]
 [tool.pyright]
 include = ["src", "tests"]
 strict = ["src"]
+
+[tool.ruff]
+line-length = 100
+# The test helpers (fakes, fake_transport) sort as first-party imports.
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+extend-select = ["I"]
