@@ -20,4 +20,5 @@ USER app
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1
 
-CMD ["python", "-m", "todoist_gcal_sync.runner", "--config", "/config/config.yaml", "--state", "/data/state.sqlite"]
+CMD ["python", "-m", "todoist_gcal_sync.runner", "--config", "/config/config.yaml", "--state", "/data/state.sqlite", \
+     "--key-file", "/run/secrets/google-service-account.json"]

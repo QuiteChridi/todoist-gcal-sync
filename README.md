@@ -183,7 +183,10 @@ Secrets and account details live in `.env`, sync behavior in `config.yaml`. Both
 | `TODOIST_API_TOKEN` | Your Todoist API token. |
 | `GOOGLE_CALENDAR_ID` | ID of the dedicated calendar shared with the service account. |
 | `HEALTHCHECKS_PING_URL` | Optional healthchecks.io ping URL. Leave empty to disable. |
-| `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | Path to the service-account key for local runs. Docker Compose ignores it and mounts `secrets/service-account.json`. |
+
+**Service-account key**
+
+The key is not configured in `.env`. Docker Compose mounts `secrets/service-account.json` into the container. Local runs read the same file relative to the working directory. To use a key stored elsewhere, pass `--key-file PATH` to `todoist_gcal_sync.runner` or `todoist_gcal_sync.dry_run`.
 
 **`config.yaml`**
 

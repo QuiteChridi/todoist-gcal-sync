@@ -1,9 +1,10 @@
 import logging
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
-from todoist_gcal_sync.runner import Pinger, run_forever
+from todoist_gcal_sync.runner import Pinger, parse_args, run_forever
 
 
 class StopLoop(Exception):
@@ -93,3 +94,13 @@ def test_without_a_pinger_cycles_still_run_and_nothing_is_logged(caplog: pytest.
     assert len(cycles_run) == 2
     assert sleep.waits == [120, 120]
     assert caplog.records == []
+
+
+def test_key_file_defaults_to_the_secrets_folder() -> None:
+    assert parse_args([]).key_file == Path("secrets/service-account.json")
+
+
+def test_key_file_option_overrides_the_default() -> None:
+    args = parse_args(["--key-file", "/run/secrets/google-service-account.json"])
+
+    assert args.key_file == Path("/run/secrets/google-service-account.json")

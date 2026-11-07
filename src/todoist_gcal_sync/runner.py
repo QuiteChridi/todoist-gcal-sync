@@ -3,6 +3,7 @@ HEALTHCHECKS_PING_URL is set), a wait,
 and again, until the process is stopped:
 
     uv run python -m todoist_gcal_sync.runner [--config config.yaml] [--env .env] [--state state.sqlite]
+        [--key-file secrets/service-account.json]
 
 The Docker image runs this with the state on a volume (see README.md).
 """
@@ -16,7 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn, Protocol
 
-from todoist_gcal_sync.config import load_config, load_secrets
+from todoist_gcal_sync.config import DEFAULT_KEY_FILE, load_config, load_secrets
 from todoist_gcal_sync.engine import run_cycle
 from todoist_gcal_sync.google_calendar import GoogleCalendarAdapter
 from todoist_gcal_sync.healthchecks import HealthchecksPinger
@@ -55,19 +56,24 @@ def run_forever(
         sleep(interval_seconds)
 
 
-def main(argv: list[str] | None = None) -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the Todoist ↔ Google Calendar sync until stopped.")
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
     parser.add_argument("--env", type=Path, default=Path(".env"), help="secrets file; the environment wins")
     parser.add_argument("--state", type=Path, default=Path("state.sqlite"), help="SQLite state file")
-    args = parser.parse_args(argv)
+    parser.add_argument("--key-file", type=Path, default=DEFAULT_KEY_FILE, metavar="PATH", help="Google service-account key")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     config = load_config(args.config)
     secrets = load_secrets(args.env)
 
     todoist = TodoistAdapter.from_token(secrets.todoist_api_token)
-    calendar = GoogleCalendarAdapter.from_service_account_file(secrets.service_account_key_file, secrets.calendar_id)
+    calendar = GoogleCalendarAdapter.from_service_account_file(args.key_file, secrets.calendar_id)
     store = StateStore.open(str(args.state))
     pinger = None if secrets.healthchecks_ping_url is None else HealthchecksPinger.from_url(secrets.healthchecks_ping_url)
     log.info(

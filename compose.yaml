@@ -6,8 +6,6 @@ services:
     # down` stops the service at once. A cycle cut short is retried safely.
     init: true
     env_file: .env
-    environment:
-      GOOGLE_SERVICE_ACCOUNT_KEY_FILE: /run/secrets/google-service-account.json
     # `z` relabels the files so containers may read them on SELinux hosts
     # (e.g. Fedora); elsewhere it does nothing. Short syntax on purpose: the
     # long syntax with `create_host_path: false` goes through Docker's mount

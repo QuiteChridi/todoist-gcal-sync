@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from todoist_gcal_sync.config import ConfigError, load_config
+from todoist_gcal_sync.config import ConfigError, Secrets, load_config, load_secrets
 
 
 def load(tmp_path: Path, body: str):
@@ -39,3 +39,21 @@ def test_history_window_defaults_to_30_days(tmp_path: Path) -> None:
 def test_history_window_must_be_between_1_and_90_days(tmp_path: Path, days: str) -> None:
     with pytest.raises(ConfigError, match="history_window_days"):
         load(tmp_path, f"history_window_days: {days}\n")
+
+
+def test_secrets_need_no_key_file_path(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("TODOIST_API_TOKEN=token\nGOOGLE_CALENDAR_ID=cal@group.calendar.google.com\n")
+
+    secrets = load_secrets(env_file, environ={})
+
+    assert secrets == Secrets(todoist_api_token="token", calendar_id="cal@group.calendar.google.com")
+
+
+def test_a_leftover_key_file_path_in_env_is_ignored(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("TODOIST_API_TOKEN=token\nGOOGLE_SERVICE_ACCOUNT_KEY_FILE=old/key.json\n")
+
+    secrets = load_secrets(env_file, environ={"GOOGLE_CALENDAR_ID": "cal@group.calendar.google.com"})
+
+    assert secrets == Secrets(todoist_api_token="token", calendar_id="cal@group.calendar.google.com")

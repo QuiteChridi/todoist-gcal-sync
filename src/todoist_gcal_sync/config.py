@@ -81,13 +81,16 @@ def load_config(path: Path) -> Config:
     )
 
 
+DEFAULT_KEY_FILE = Path("secrets/service-account.json")
+"""Where the entry points look for the Google service-account key unless
+`--key-file` says otherwise; the file itself is never committed."""
+
+
 @dataclass(frozen=True)
 class Secrets:
     """What `.env` holds: the secrets, and which accounts and calendar to sync."""
 
     todoist_api_token: str
-    service_account_key_file: Path
-    """The Google service-account key; the file itself is never committed."""
     calendar_id: str
     """The "Todoist" calendar, shared with the service account."""
     healthchecks_ping_url: str | None = None
@@ -111,7 +114,6 @@ def load_secrets(env_file: Path, environ: Mapping[str, str] = os.environ) -> Sec
 
     return Secrets(
         todoist_api_token=required("TODOIST_API_TOKEN"),
-        service_account_key_file=Path(required("GOOGLE_SERVICE_ACCOUNT_KEY_FILE")),
         calendar_id=required("GOOGLE_CALENDAR_ID"),
         healthchecks_ping_url=values.get("HEALTHCHECKS_PING_URL") or None,
     )
