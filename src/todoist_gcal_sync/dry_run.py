@@ -19,11 +19,14 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from todoist_gcal_sync import __version__
 from todoist_gcal_sync.config import DEFAULT_KEY_FILE, load_config, load_secrets
 from todoist_gcal_sync.engine import run_cycle
 from todoist_gcal_sync.google_calendar import GoogleCalendarAdapter
 from todoist_gcal_sync.state import StateStore
 from todoist_gcal_sync.todoist_api import TodoistAdapter
+
+log = logging.getLogger(__name__)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -35,6 +38,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(levelname)s %(name)s: %(message)s")
+    log.info("dry run v%s", __version__)
     config = replace(load_config(args.config), dry_run=True)
     secrets = load_secrets(args.env)
 

@@ -11,3 +11,7 @@ Default canonical labels (needs-triage, needs-info, ready-for-agent, ready-for-h
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Releasing
+
+Versioning rules and release steps: `docs/releasing.md`. Add each user-facing change to `Unreleased` in `CHANGELOG.md`, marking `config.yaml` or `.env` changes as **Operator action**.

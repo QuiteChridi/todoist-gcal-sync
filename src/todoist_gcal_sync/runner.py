@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn, Protocol
 
+from todoist_gcal_sync import __version__
 from todoist_gcal_sync.config import DEFAULT_KEY_FILE, load_config, load_secrets
 from todoist_gcal_sync.engine import run_cycle
 from todoist_gcal_sync.google_calendar import GoogleCalendarAdapter
@@ -72,17 +73,20 @@ def main(argv: list[str] | None = None) -> None:
     config = load_config(args.config)
     secrets = load_secrets(args.env)
 
-    todoist = TodoistAdapter.from_token(secrets.todoist_api_token)
-    calendar = GoogleCalendarAdapter.from_service_account_file(args.key_file, secrets.calendar_id)
-    store = StateStore.open(str(args.state))
     pinger = None if secrets.healthchecks_ping_url is None else HealthchecksPinger.from_url(secrets.healthchecks_ping_url)
+    # Logged before connecting to Google, so even a start that fails there shows what is running.
     log.info(
-        "starting: every %d min, %s, state in %s, %s",
+        "starting v%s: every %d min, %s, state in %s, %s",
+        __version__,
         config.interval_minutes,
         "dry run" if config.dry_run else "live",
         args.state,
         "pinging healthchecks.io" if pinger else "no healthchecks.io ping",
     )
+
+    todoist = TodoistAdapter.from_token(secrets.todoist_api_token)
+    calendar = GoogleCalendarAdapter.from_service_account_file(args.key_file, secrets.calendar_id)
+    store = StateStore.open(str(args.state))
 
     run_forever(
         lambda: run_cycle(todoist, calendar, store, config, clock=lambda: datetime.now(UTC)),

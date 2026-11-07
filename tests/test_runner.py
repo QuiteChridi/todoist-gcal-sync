@@ -1,10 +1,11 @@
 import logging
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from todoist_gcal_sync.runner import Pinger, parse_args, run_forever
+from todoist_gcal_sync.runner import Pinger, main, parse_args, run_forever
 
 
 class StopLoop(Exception):
@@ -104,3 +105,19 @@ def test_key_file_option_overrides_the_default() -> None:
     args = parse_args(["--key-file", "/run/secrets/google-service-account.json"])
 
     assert args.key_file == Path("/run/secrets/google-service-account.json")
+
+
+def test_startup_log_names_the_release_version_before_connecting_to_google(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    config = tmp_path / "config.yaml"
+    config.write_text("interval_minutes: 1\n")
+    env = tmp_path / ".env"
+    env.write_text("TODOIST_API_TOKEN=token\nGOOGLE_CALENDAR_ID=cal@group.calendar.google.com\n")
+
+    # A missing key file stops the runner right after startup, before the endless loop.
+    with caplog.at_level(logging.INFO), pytest.raises(FileNotFoundError):
+        main(["--config", str(config), "--env", str(env), "--state", ":memory:", "--key-file", str(tmp_path / "missing.json")])
+
+    assert f"starting v{pyproject['project']['version']}: every 1 min, live" in caplog.text
