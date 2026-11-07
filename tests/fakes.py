@@ -1,10 +1,22 @@
 """In-memory stand-ins for Todoist and Google Calendar.
 
 They behave like the real APIs where the sync engine can tell: they issue
-sync tokens and return only what changed since a token, Todoist reports
-deleted tasks as blanked-out tombstones, and the calendar
+sync tokens and return only what changed since a token, and the calendar
 assigns ids, etags and `updated` timestamps on write and reports the sync's
 own writes back on the next listing.
+
+The Todoist fake copies these behaviors of the real API, measured with
+`scripts/probe_todoist_sync.py` and `scripts/probe_recurring_reschedule.py`:
+
+- A deleted task comes back as a blanked-out tombstone. Its content, due
+  date and project are dummies; only `id` and `is_deleted` can be trusted.
+- Completing an occurrence of a recurring task keeps `checked` false: the
+  due date advances to the next occurrence and `completed_count` rises.
+- Such completions are missing from `/tasks/completed/by_completion_date`;
+  only the activity log lists them with the completed occurrence's date.
+- An `item_update` keeps a recurrence only when `due.string` carries the
+  rule. A new date sent without it, even with `is_recurring: true`, makes
+  the task a one-off.
 """
 
 from dataclasses import replace
@@ -162,8 +174,8 @@ class FakeTodoist:
             "duration_minutes": after.duration_minutes,
         }
         if current.is_recurring and after.due_string is None:
-            # Like the real API: a new date sent without the rule makes the
-            # task a one-off.
+            # Like the real API: a new date sent without the rule in
+            # `due.string` makes the task a one-off.
             changes |= {"is_recurring": False}
         self.update_task(before.id, **changes)
 

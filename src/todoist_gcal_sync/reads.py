@@ -158,8 +158,9 @@ def observe(todoist: TodoistPort, calendar: CalendarPort, store: StateStore, con
 
 def completed_an_occurrence(task: Task, snapshot: Task | None) -> bool:
     """Whether the recurring task completed an occurrence since its snapshot.
-    Todoist then advances the due date but leaves the task unchecked, so
-    only the completion count tells it apart from a reschedule."""
+    Todoist then advances the due date but leaves the task unchecked. A
+    due date that only moves forward is also what a user reschedule looks
+    like, so the completion count rising is the signal."""
     return (
         snapshot is not None
         and not task.is_deleted

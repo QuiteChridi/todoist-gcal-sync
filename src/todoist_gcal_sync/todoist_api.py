@@ -120,7 +120,10 @@ class TodoistAdapter:
 
     def _due(self, task: Task) -> dict[str, Any]:
         """The new due date. Sent without the recurrence string, Todoist
-        would turn a recurring task into a one-off."""
+        would turn a recurring task into a one-off. A recurring task sends
+        its current rule `string` and `lang` unchanged: rewriting the rule,
+        e.g. to carry a new time of day, would mean editing natural-language
+        rules, and the calendar can't show the rule anyway."""
         if task.due_datetime is not None:
             local = task.due_datetime.astimezone(self._zone()).replace(tzinfo=None)
             due: dict[str, Any] = {"date": local.isoformat(timespec="seconds")}
