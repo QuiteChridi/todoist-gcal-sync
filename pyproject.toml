@@ -33,17 +33,19 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-pythonpath = ["tests"]
+pythonpath = ["tests", "scripts"]
 testpaths = ["tests"]
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "scripts"]
 strict = ["src"]
+# Lets the tests import the release script, as pytest's pythonpath does.
+extraPaths = ["scripts"]
 
 [tool.ruff]
 line-length = 100
-# The test helpers (fakes, fake_transport) sort as first-party imports.
-src = ["src", "tests"]
+# The test helpers (fakes, fake_transport) and scripts sort as first-party imports.
+src = ["src", "tests", "scripts"]
 
 [tool.ruff.lint]
 extend-select = ["I"]

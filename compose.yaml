@@ -1,5 +1,8 @@
 services:
   sync:
+    # In a clone, `docker compose up -d --build` builds this image from the
+    # source instead of pulling it.
+    image: ghcr.io/quitechridi/todoist-gcal-sync:latest
     build: .
     restart: unless-stopped
     # Python as PID 1 ignores SIGTERM; tini forwards it so `docker compose

@@ -12,6 +12,14 @@ Never report a vulnerability in a public issue, pull request or comment.
 - Writes to Todoist or the calendar beyond what the sync's rules allow
 - The published container image
 
+## Verifying the image
+
+Each published image carries a build provenance attestation, which shows it was built from this repository by its release workflow. Verify it with the [GitHub CLI](https://cli.github.com/):
+
+```sh
+gh attestation verify oci://ghcr.io/quitechridi/todoist-gcal-sync:latest --repo QuiteChridi/todoist-gcal-sync
+```
+
 ## Supported versions
 
 Only the latest release gets security fixes.

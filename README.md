@@ -91,15 +91,32 @@ I mainly built it for myself because Todoist's built-in Google Calendar integrat
 
 ## Setup
 
-> Last updated: 2026-11-07
+> Last updated: 2026-11-29
 
 **Requirements:** a machine with Docker and Docker Compose, a Todoist account and a Google account.
 
 Setup consists of creating a Google service account, a dedicated calendar shared with that account, an optional healthchecks.io check, and two config files (`.env` and `config.yaml`). Finally you start the sync, optionally in dry-run mode first.
 
-### 1. Clone the repository
+### 1. Download the release files
 
-On the machine that will run the sync:
+On the machine that will run the sync, download the latest release's files into a new folder:
+
+```sh
+mkdir -p todoist-gcal-sync/secrets && cd todoist-gcal-sync
+base=https://github.com/QuiteChridi/todoist-gcal-sync/releases/latest/download
+curl -fsSL -o compose.yaml "$base/compose.yaml"
+curl -fsSL -o .env "$base/env.example"
+curl -fsSL -o config.yaml "$base/config.example.yaml"
+```
+
+All following commands run from this folder. `docker compose` pulls the published image, `ghcr.io/quitechridi/todoist-gcal-sync`, for `linux/amd64` and `linux/arm64`.
+
+<details>
+<summary>Build the image yourself instead</summary>
+
+<br>
+
+Clone the repository and copy the example files:
 
 ```sh
 git clone https://github.com/QuiteChridi/todoist-gcal-sync.git
@@ -108,7 +125,9 @@ cp .env.example .env
 cp config.example.yaml config.yaml
 ```
 
-All following commands run from this folder.
+Wherever this guide runs `docker compose up -d`, run `docker compose up -d --build` to build the image from the source. Without `--build`, Compose uses the published image. To update, run `git pull && docker compose up -d --build`.
+
+</details>
 
 ### 2. Get your Todoist API token
 
@@ -118,7 +137,7 @@ In Todoist, open **Settings → Integrations → Developer** and copy the API to
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), create or select a project and enable the **Google Calendar API**.
 2. Under **IAM & Admin → Service accounts**, create a service account. It needs no project roles.
-3. On the service account's **Keys** tab, add a JSON key and save it as `secrets/service-account.json` in this repository. The `secrets/` folder is gitignored.
+3. On the service account's **Keys** tab, add a JSON key and save it as `secrets/service-account.json` in this folder. In a clone, the `secrets/` folder is gitignored.
 4. Note the service account's email address (`…@….iam.gserviceaccount.com`) for the next step.
 
 ### 4. Create the "Todoist" calendar
@@ -145,13 +164,13 @@ In Todoist, open **Settings → Integrations → Google Calendar** and disconnec
 With `dry_run: true` in `config.yaml`, start the service and follow its logs:
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 docker compose logs -f
 ```
 
 Each cycle logs a `dry run: would …` line for every write it would make, and writes nothing. Sync tokens are not advanced in dry-run mode, so every cycle logs the same plan. Check that it matches your expectations.
 
-To check the plan once without Docker, run a single dry-run cycle locally with [uv](https://docs.astral.sh/uv/):
+To check the plan once without Docker, run a single dry-run cycle from a clone with [uv](https://docs.astral.sh/uv/):
 
 ```sh
 uv run python -m todoist_gcal_sync.dry_run --config config.yaml --env .env
@@ -168,7 +187,7 @@ docker compose up -d --force-recreate
 Otherwise, start the service directly:
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 ```
 
 The first live cycle carries out the plan the dry run showed.
@@ -211,13 +230,15 @@ The event description's wording is fixed English text and not configurable: the 
 
 ## Updating
 
+Check [`CHANGELOG.md`](CHANGELOG.md) or the [release notes](https://github.com/QuiteChridi/todoist-gcal-sync/releases) for **Operator action** in `config.yaml` or `.env`, then:
+
 ```sh
-git pull && docker compose up -d --build
+docker compose pull && docker compose up -d
 ```
 
-Before updating, check [`CHANGELOG.md`](CHANGELOG.md) for changes marked **Operator action** that you have to make in `config.yaml` or `.env`. The service logs its version at startup (`starting v…`), so `docker compose logs` shows which one is running.
+`compose.yaml` follows `latest`. To update manually, pin `:X.Y.Z` (or `:X.Y` for patch updates only) in its `image:` line. The service logs its version at startup (`starting v…`).
 
-The SQLite state (task ↔ event mapping, snapshots and sync tokens) lives on the `state` named volume, mounted at `/data`. It survives rebuilds, restarts and `docker compose down`. Only `docker compose down -v` deletes it.
+The SQLite state (task ↔ event mapping, snapshots and sync tokens) lives on the `state` named volume, mounted at `/data`. It survives updates, rebuilds, restarts and `docker compose down`. Only `docker compose down -v` deletes it.
 
 ## Starting over
 
@@ -263,7 +284,7 @@ Issues and pull requests are welcome. [Open an issue](https://github.com/QuiteCh
 
 Report security problems privately as described in [`SECURITY.md`](SECURITY.md), not in an issue.
 
-To work on the code, install [uv](https://docs.astral.sh/uv/), then run the linter, the formatter check, the type checker and the tests. CI runs the same checks on every push to `main` and every pull request:
+To work on the code, install [uv](https://docs.astral.sh/uv/), then run the linter, the formatter check, the type checker and the tests. CI runs the same checks on every push to `main`, every pull request and before every release:
 
 ```sh
 uv sync
