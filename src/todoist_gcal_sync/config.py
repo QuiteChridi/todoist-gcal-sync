@@ -32,6 +32,9 @@ EVENT_COLORS = {
 type EventReminders = Literal["none", "default"]
 """Whether open events have no reminders, or the calendar's default ones."""
 
+type LogLevel = Literal["debug", "info", "warning", "error"]
+"""The least severe log lines the sync writes."""
+
 
 @dataclass(frozen=True)
 class Config:
@@ -56,6 +59,9 @@ class Config:
     """Whether an event the user creates in the calendar becomes a task."""
     event_reminders: EventReminders = "none"
     """Whether open live events have the calendar's default reminders."""
+    log_level: LogLevel = "info"
+    """The least severe lines the sync logs; libraries log warnings and
+    errors only."""
 
 
 def load_config(path: Path) -> Config:
@@ -78,6 +84,7 @@ def load_config(path: Path) -> Config:
         "new_task_project",
         "create_tasks_from_events",
         "event_reminders",
+        "log_level",
     }
     if unknown:
         raise ConfigError(f"{path}: unknown keys: {', '.join(sorted(unknown))}")
@@ -135,6 +142,10 @@ def load_config(path: Path) -> Config:
     if reminders not in get_args(EventReminders.__value__):
         raise ConfigError(f"{path}: event_reminders must be none or default")
 
+    log_level = data.get("log_level", "info")
+    if log_level not in get_args(LogLevel.__value__):
+        raise ConfigError(f"{path}: log_level must be debug, info, warning or error")
+
     return Config(
         default_duration_minutes=duration,
         interval_minutes=interval,
@@ -147,6 +158,7 @@ def load_config(path: Path) -> Config:
         new_task_project=new_task_project,
         create_tasks_from_events=create_tasks,
         event_reminders=reminders,
+        log_level=log_level,
     )
 
 
@@ -166,14 +178,26 @@ class Secrets:
     """Pinged after each successful cycle; only the service needs it."""
 
 
-def load_secrets(env_file: Path, environ: Mapping[str, str] = os.environ) -> Secrets:
-    """Read the secrets from the environment, falling back to `env_file`.
+DEFAULT_ENV_FILE = Path(".env")
+"""Where every entry point looks for the secrets unless `--env` says
+otherwise: `.env` in the working directory."""
+
+
+def read_env(env_file: Path, environ: Mapping[str, str] = os.environ) -> dict[str, str]:
+    """The variables of `env_file`, if it exists, overridden by the
+    environment's.
 
     The environment wins so that Docker Compose's `env_file` and a local
     `.env` behave the same.
     """
     values = _read_env_file(env_file) if env_file.exists() else {}
     values.update(environ)
+    return values
+
+
+def load_secrets(env_file: Path, environ: Mapping[str, str] = os.environ) -> Secrets:
+    """Read the secrets from the environment, falling back to `env_file`."""
+    values = read_env(env_file, environ)
 
     def required(key: str) -> str:
         value = values.get(key, "")

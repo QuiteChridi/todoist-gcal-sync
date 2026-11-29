@@ -1,6 +1,6 @@
 import logging
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -130,17 +130,25 @@ def test_key_file_option_overrides_the_default() -> None:
     assert args.key_file == Path("/run/secrets/google-service-account.json")
 
 
-def test_startup_log_names_the_release_version_before_connecting_to_google(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+@pytest.fixture(autouse=True)
+def restore_log_levels() -> Iterator[None]:
+    """`main` sets the levels of the root and the package logger for the
+    whole process; other tests expect them as they were."""
+    root, package = logging.getLogger(), logging.getLogger("todoist_gcal_sync")
+    levels = root.level, package.level
+    yield
+    root.setLevel(levels[0])
+    package.setLevel(levels[1])
+
+
+def start_runner(tmp_path: Path, config_body: str) -> None:
+    """Run `main` until it stops at the missing key file, right after
+    startup and before the endless loop."""
     config = tmp_path / "config.yaml"
-    config.write_text("interval_minutes: 1\n")
+    config.write_text(config_body)
     env = tmp_path / ".env"
     env.write_text("TODOIST_API_TOKEN=token\nGOOGLE_CALENDAR_ID=cal@group.calendar.google.com\n")
-
-    # A missing key file stops the runner right after startup, before the endless loop.
-    with caplog.at_level(logging.INFO), pytest.raises(FileNotFoundError):
+    with pytest.raises(FileNotFoundError):
         main(
             [
                 "--config",
@@ -154,4 +162,44 @@ def test_startup_log_names_the_release_version_before_connecting_to_google(
             ]
         )
 
+
+def test_startup_log_names_the_release_version_before_connecting_to_google(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+
+    with caplog.at_level(logging.INFO):
+        start_runner(tmp_path, "interval_minutes: 1\n")
+
     assert f"starting v{pyproject['project']['version']}: every 1 min, live" in caplog.text
+
+
+def test_at_log_level_warning_info_lines_are_left_out(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG):
+        start_runner(tmp_path, "log_level: warning\n")
+
+    assert "starting v" not in caplog.text
+
+
+def test_log_level_debug_reaches_the_sync_but_not_the_libraries(tmp_path: Path) -> None:
+    start_runner(tmp_path, "log_level: debug\n")
+
+    assert logging.getLogger("todoist_gcal_sync.engine").isEnabledFor(logging.DEBUG)
+    for library in ("urllib3", "google.auth", "googleapiclient"):
+        assert not logging.getLogger(library).isEnabledFor(logging.INFO)
+        assert logging.getLogger(library).isEnabledFor(logging.WARNING)
+
+
+def test_a_config_error_is_logged_at_the_default_level_and_stops_the_runner(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text("log_level: verbose\n")
+
+    with caplog.at_level(logging.INFO), pytest.raises(SystemExit) as stopped:
+        main(["--config", str(config), "--env", str(tmp_path / ".env")])
+
+    assert stopped.value.code == 1
+    assert "log_level must be debug, info, warning or error" in caplog.text

@@ -287,8 +287,11 @@ class Writes(Protocol):
         """Carry out the intent, or only log it in a dry run."""
         ...
 
-    def commit(self, todoist_token: str, calendar_token: str, rules_fingerprint: str) -> None:
-        """Advance both sync tokens, and record the rules they advanced under, or nothing in a dry run. Called last,
+    def commit(
+        self, todoist_token: str, calendar_token: str, rules_fingerprint: str, timezone: str
+    ) -> None:
+        """Advance both sync tokens, and record the rules and the account's
+        time zone they advanced under, or nothing in a dry run. Called last,
         once every intent of the cycle was performed; a failed write never
         reaches it, so a failed cycle is retried in full."""
         ...
@@ -317,12 +320,17 @@ class LiveWrites:
         intent.carry_out(self._todoist, self._calendar, self._store)
         log.info("%s", intent.describe())
 
-    def commit(self, todoist_token: str, calendar_token: str, rules_fingerprint: str) -> None:
+    def commit(
+        self, todoist_token: str, calendar_token: str, rules_fingerprint: str, timezone: str
+    ) -> None:
         # Our own writes come back in the next listing; echo suppression
         # against the stored snapshots arrives with the Calendar → Todoist
         # rules.
         self._store.set_sync_tokens(
-            todoist=todoist_token, calendar=calendar_token, rules_fingerprint=rules_fingerprint
+            todoist=todoist_token,
+            calendar=calendar_token,
+            rules_fingerprint=rules_fingerprint,
+            timezone=timezone,
         )
 
 
@@ -333,6 +341,8 @@ class DryRunWrites:
     def perform(self, intent: Intent) -> None:
         log.info("dry run: would %s", intent.describe())
 
-    def commit(self, todoist_token: str, calendar_token: str, rules_fingerprint: str) -> None:
+    def commit(
+        self, todoist_token: str, calendar_token: str, rules_fingerprint: str, timezone: str
+    ) -> None:
         # Leave the tokens alone so going live repeats this plan.
         pass

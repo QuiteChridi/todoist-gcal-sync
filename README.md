@@ -77,6 +77,7 @@ I mainly built it for myself because Todoist's built-in Google Calendar integrat
 | Edits on both sides | If you change a task in Todoist and its event in Google Calendar between two syncs, your most recent change wins. |
 | No duplicate reminders | Synced events have no notifications by default, so Todoist and Google Calendar don't both remind you. Open events can use the calendar's default reminders instead. |
 | Safe Retries | Each cycle only records what it has confirmed, so a failed cycle is retried on the next run. |
+| Time zone | Times without a time zone of their own are placed in your Todoist account's time zone, as the Todoist apps show them. When it changes, the next cycle moves their events, so a 9:00 task stays at 9:00. While travelling, turn on automatic time zone in Todoist's settings. Tasks with a time zone chosen for them, and history copies, keep their time. |
 
 ### Current limitations
 
@@ -173,8 +174,10 @@ Each cycle logs a `dry run: would …` line for every write it would make, and w
 To check the plan once without Docker, run a single dry-run cycle from a clone with [uv](https://docs.astral.sh/uv/):
 
 ```sh
-uv run python -m todoist_gcal_sync.dry_run --config config.yaml --env .env
+uv run python -m todoist_gcal_sync.dry_run
 ```
+
+It reads `config.yaml` and `.env` from the working directory; `--config` and `--env` point elsewhere.
 
 ### 9. Go live
 
@@ -223,6 +226,7 @@ Docker Compose mounts `secrets/service-account.json` into the container. Local r
 | `new_task_project` | `Inbox` | Project that tasks created from calendar events go into: `Inbox`, or another project name (exact, case-sensitive). It must name exactly one project, outside the excluded ones; otherwise every cycle fails. |
 | `create_tasks_from_events` | `true` | Whether an event you create in the calendar becomes a task. With `false`, such events are left alone. |
 | `event_reminders` | `none` | `none` for no reminders, or `default` for the calendar's default reminders on open events. Completed events and history copies never have reminders. |
+| `log_level` | `info` | The least severe log lines shown: `debug`, `info`, `warning` or `error`. `debug` adds how each cycle read both sides and what it decided for each changed task and event. |
 
 `config.yaml` is read once at startup, so every change requires a restart (`docker compose up -d --force-recreate`). After a change of `completed_color` or `completed_prefix`, the next cycle repaints the completed events and history copies within the history window, without reopening any task. See [`config.example.yaml`](config.example.yaml) for what changing each option does to existing events and tasks, and for details such as quoting project names.
 
@@ -252,7 +256,7 @@ Existing history copies are not recreated. The old calendar keeps its now-unsync
 
 ## Operations
 
-- **Logs:** `docker compose logs -f`. A failed cycle logs `cycle failed` with the traceback and sends no ping; the next cycle runs as usual.
+- **Logs:** `docker compose logs -f`. For more detail, set `log_level: debug`. A failed cycle logs `cycle failed` with the traceback and sends no ping; the next cycle runs as usual.
 - **Refusals:** a cycle writes nothing and logs `cycle refused:` with what to do when the state belongs to another calendar or Todoist account, or when the calendar suddenly lacks the events of most synced tasks (which would remove their due dates).
 - **Alerts:** if no cycle succeeds within the period plus grace time, healthchecks.io emails you, and emails again once the sync recovers.
 - **Restarts:** the service uses `restart: unless-stopped`, so it comes back after a crash or reboot.

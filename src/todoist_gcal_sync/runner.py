@@ -10,7 +10,6 @@ The Docker image runs this with the state on a volume (see README.md).
 
 import argparse
 import logging
-import sys
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -18,15 +17,24 @@ from pathlib import Path
 from typing import NoReturn, Protocol
 
 from todoist_gcal_sync import __version__
-from todoist_gcal_sync.config import DEFAULT_KEY_FILE, load_config, load_secrets
+from todoist_gcal_sync.config import (
+    DEFAULT_ENV_FILE,
+    DEFAULT_KEY_FILE,
+    ConfigError,
+    load_config,
+    load_secrets,
+)
 from todoist_gcal_sync.domain import CycleRefused
 from todoist_gcal_sync.engine import run_cycle
 from todoist_gcal_sync.google_calendar import GoogleCalendarAdapter
 from todoist_gcal_sync.healthchecks import HealthchecksPinger
+from todoist_gcal_sync.logs import set_log_level, start_logging
 from todoist_gcal_sync.state import StateStore
 from todoist_gcal_sync.todoist_api import TodoistAdapter
 
-log = logging.getLogger(__name__)
+# Not `__name__`, which is `__main__` when run with `-m`: the configured level
+# is set on the package's loggers.
+log = logging.getLogger("todoist_gcal_sync.runner")
 
 
 class Pinger(Protocol):
@@ -67,7 +75,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
     parser.add_argument(
-        "--env", type=Path, default=Path(".env"), help="secrets file; the environment wins"
+        "--env", type=Path, default=DEFAULT_ENV_FILE, help="secrets file; the environment wins"
     )
     parser.add_argument(
         "--state", type=Path, default=Path("state.sqlite"), help="SQLite state file"
@@ -85,13 +93,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
 
-    logging.basicConfig(
-        level=logging.INFO,
-        stream=sys.stdout,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
-    config = load_config(args.config)
-    secrets = load_secrets(args.env)
+    start_logging("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:
+        config = load_config(args.config)
+        secrets = load_secrets(args.env)
+    except ConfigError as error:
+        # At the default level: the configured one isn't known.
+        log.error("%s", error)
+        raise SystemExit(1) from None
+    set_log_level(config.log_level)
 
     pinger = (
         None

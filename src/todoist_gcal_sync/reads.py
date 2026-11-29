@@ -10,6 +10,8 @@ thing in a dry run and a live run.
 
 import hashlib
 import json
+import logging
+from collections.abc import Sized
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
@@ -30,6 +32,8 @@ from todoist_gcal_sync.event_content import EventContent, Names, adopted_history
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.scope import excluded_project_ids, new_task_project
 from todoist_gcal_sync.state import StateStore, Synced
+
+log = logging.getLogger(__name__)
 
 STARTING_OVER_URL = "https://github.com/QuiteChridi/todoist-gcal-sync#starting-over"
 
@@ -134,6 +138,7 @@ class Commit:
     todoist_token: str
     calendar_token: str
     rules_fingerprint: str
+    timezone: str
 
 
 @dataclass(frozen=True)
@@ -160,22 +165,53 @@ def observe(
     # read every task once to apply them to tasks that haven't changed since.
     # A full read is safe: mapped tasks equal their snapshots and cause no writes.
     rules_changed = store.rules_fingerprint() != fingerprint
-    token = None if rules_changed else store.sync_token("todoist")
-    task_changes = todoist.fetch_changes(token)
-    if token is None:
+    token = store.sync_token("todoist")
+    full_read_reason = "no sync token yet" if token is None else None
+    if full_read_reason is None and rules_changed:
+        full_read_reason = "the rules changed"
+    task_changes = todoist.fetch_changes(None if full_read_reason else token)
+    if full_read_reason is None and task_changes.timezone != (recorded := store.timezone()):
+        # Floating times of tasks that didn't change now mean other moments:
+        # read every task again, in the new zone.
+        full_read_reason = (
+            "no time zone recorded yet"
+            if recorded is None
+            else f"the account's time zone changed from {recorded} to {task_changes.timezone}"
+        )
+        task_changes = todoist.fetch_changes(None)
+    if full_read_reason:
         # A full read lists open tasks only; completed ones within the
         # history window come from their own endpoint.
         since = now - timedelta(days=config.history_window_days)
         task_changes = replace(
             task_changes, tasks=_newest(task_changes.tasks, todoist.completed_tasks(since, now))
         )
-    event_changes = calendar.list_changes(store.sync_token("calendar"))
+        log.debug(
+            "Todoist: full read (%s): %s", full_read_reason, count(task_changes.tasks, "task")
+        )
+    else:
+        log.debug("Todoist: incremental read: %s", count(task_changes.tasks, "task"))
+
+    calendar_token = store.sync_token("calendar")
+    event_changes = calendar.list_changes(calendar_token)
     full_listing = isinstance(event_changes, SyncTokenExpired)
     if full_listing:
         # The full listing reports no deletions, so a mapped event that it
         # leaves out was deleted.
         event_changes = calendar.list_changes(None)
     assert not isinstance(event_changes, SyncTokenExpired)
+    if calendar_token is None or full_listing:
+        log.debug(
+            "calendar: full listing (%s): %s",
+            "the sync token expired" if full_listing else "no sync token yet",
+            count(event_changes.events, "event"),
+        )
+    else:
+        log.debug(
+            "calendar: incremental listing: %s, %s",
+            count(event_changes.events, "event"),
+            count(event_changes.deleted, "deletion"),
+        )
 
     synced = store.synced()
     completions = _recurring_completions(todoist, task_changes.tasks, synced, now)
@@ -217,6 +253,7 @@ def observe(
             todoist_token=task_changes.sync_token,
             calendar_token=event_changes.sync_token,
             rules_fingerprint=fingerprint,
+            timezone=task_changes.timezone,
         ),
     )
 
@@ -241,6 +278,11 @@ def _check_identity(todoist: TodoistPort, calendar: CalendarPort, store: StateSt
         f"Refusing to sync: the state belongs to {'; and to '.join(differences)}."
         f" Nothing was written. To sync another calendar or Todoist account, {_START_OVER}"
     )
+
+
+def count(items: Sized, noun: str) -> str:
+    """How many `items`, as "1 task" or "2 tasks"."""
+    return f"{len(items)} {noun}{'' if len(items) == 1 else 's'}"
 
 
 def completed_an_occurrence(task: Task, snapshot: Task | None) -> bool:

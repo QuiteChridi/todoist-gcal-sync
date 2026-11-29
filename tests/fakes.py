@@ -20,11 +20,18 @@ The Todoist fake copies these behaviors of the real API, measured with
 
 Not probed, but documented by Todoist: a full sync lists active tasks only,
 so deleted tasks show up as tombstones in incremental sync alone.
+
+Not probed: a task added with a naive `due_datetime` has a floating time,
+read in the account's `timezone`, which tests change to model travel.
+Changing it changes no task, so incremental reads report none; Todoist
+documents no task change for it either. Like the adapter, an edit to a
+floating task is written back as floating time in the account's zone then.
 """
 
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from todoist_gcal_sync.domain import (
     DeletedEvent,
@@ -45,6 +52,8 @@ class FakeTodoist:
         self.now = now
         """The time stamped on changes; tests move it to order changes."""
         self._user_id = user_id
+        self.timezone = "UTC"
+        """The account's time zone, an IANA name."""
         self._version = 0
         self._tasks: dict[str, Task] = {}
         self._changed_at: dict[str, int] = {}
@@ -94,13 +103,13 @@ class FakeTodoist:
         if repeat_days is not None:
             self._repeat_days[id] = repeat_days
         self._store(task)
-        return task
+        return self._read(task)
 
     def update_task(self, id: str, **changes: Any) -> Task:
         """Change fields of a task, e.g. `content` or `due_datetime`."""
         task = replace(self._tasks[id], **changes, updated_at=self.now)
         self._store(task)
-        return task
+        return self._read(task)
 
     def complete_task(self, id: str) -> Task:
         """Complete a task. Like the real API, it keeps its due date. An
@@ -112,7 +121,7 @@ class FakeTodoist:
             step = timedelta(days=self._repeat_days[id])
             self._completions.append(
                 RecurringCompletion(
-                    id, self.now, due_datetime=task.due_datetime, due_date=task.due_date
+                    id, self.now, due_datetime=self._read(task).due_datetime, due_date=task.due_date
                 )
             )
             return self.update_task(
@@ -132,7 +141,7 @@ class FakeTodoist:
         self._store(Task(id=id, content="", is_deleted=True))
 
     def tasks(self) -> list[Task]:
-        return [t for t in self._tasks.values() if not t.is_deleted]
+        return [self._read(t) for t in self._tasks.values() if not t.is_deleted]
 
     # -- TodoistPort --
 
@@ -146,11 +155,15 @@ class FakeTodoist:
             # Like the real API, a full read lists open tasks only, and no
             # deleted ones.
             changed = [t for t in changed if not t.checked and not t.is_deleted]
-        return TaskChanges(tasks=changed, sync_token=str(self._version))
+        return TaskChanges(
+            tasks=[self._read(t) for t in changed],
+            sync_token=str(self._version),
+            timezone=self.timezone,
+        )
 
     def completed_tasks(self, since: datetime, until: datetime) -> list[Task]:
         return [
-            t
+            self._read(t)
             for t in self._tasks.values()
             if t.checked and t.completed_at is not None and since <= t.completed_at <= until
         ]
@@ -180,9 +193,16 @@ class FakeTodoist:
 
     def edit_task(self, before: Task, after: Task) -> None:
         current = self._tasks[before.id]
+        due = after.due_datetime
+        if (
+            due is not None
+            and current.due_datetime is not None
+            and current.due_datetime.tzinfo is None
+        ):
+            due = due.astimezone(ZoneInfo(self.timezone)).replace(tzinfo=None)
         changes: dict[str, Any] = {
             "content": after.content,
-            "due_datetime": after.due_datetime,
+            "due_datetime": due,
             "due_date": after.due_date,
             "duration_minutes": after.duration_minutes,
         }
@@ -197,6 +217,13 @@ class FakeTodoist:
 
     def close_task(self, task_id: str) -> Task:
         return self.complete_task(task_id)
+
+    def _read(self, task: Task) -> Task:
+        """The task as Todoist reports it: a floating time in the account's zone."""
+        due = task.due_datetime
+        if due is None or due.tzinfo is not None:
+            return task
+        return replace(task, due_datetime=due.replace(tzinfo=ZoneInfo(self.timezone)))
 
     def _store(self, task: Task) -> None:
         self._version += 1

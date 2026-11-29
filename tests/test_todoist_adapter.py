@@ -25,7 +25,7 @@ def test_incremental_sync_sends_the_token_and_returns_the_next_one() -> None:
     assert request.url == "https://api.todoist.com/api/v1/sync"
     assert request.data is not None
     assert request.data["sync_token"] == "sync-token-1"
-    assert json.loads(request.data["resource_types"]) == ["items"]
+    assert json.loads(request.data["resource_types"]) == ["items", "user"]
     assert changes.sync_token == "sync-token-2"
     assert [t.id for t in changes.tasks] == ["task-complete"]
 
@@ -151,26 +151,93 @@ def test_deleted_task_comes_back_as_a_tombstone() -> None:
     assert task.updated_at is None
 
 
-def test_account_time_zone_is_looked_up_once_when_not_given() -> None:
+def with_user(payload: dict[str, Any], timezone: str, user_id: str = "4711") -> dict[str, Any]:
+    """A `/sync` response that also reports the account, as Todoist does
+    when `user` is among the resource types."""
+    user = {"id": user_id, "tz_info": {"timezone": timezone, "gmt_string": "+09:00"}}
+    return payload | {"user": user}
+
+
+FLOATING_NINE = item(due={"date": "2026-10-18T09:00:00", "timezone": None, "is_recurring": False})
+
+
+def test_account_time_zone_comes_from_the_same_sync_as_the_tasks() -> None:
     transport = FakeTransport()
-    transport.respond(
-        {"user": {"tz_info": {"timezone": "Asia/Tokyo", "gmt_string": "+09:00"}}, "sync_token": "u"}
-    )
-    timed = item(due={"date": "2026-10-18T09:00:00", "timezone": None, "is_recurring": False})
-    transport.respond({"items": [timed], "sync_token": "s1"})
-    transport.respond({"items": [timed], "sync_token": "s2"})
+    recorded = fixture("todoist/sync_01_after_add.json")
+    transport.respond(with_user(recorded | {"items": [FLOATING_NINE]}, "Asia/Tokyo"))
     adapter = TodoistAdapter(transport)
 
-    [first] = adapter.fetch_changes(None).tasks
-    [second] = adapter.fetch_changes("s1").tasks
+    changes = adapter.fetch_changes("sync-token-0")
 
-    assert first.due_datetime == datetime(2026, 10, 18, 9, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
-    assert second.due_datetime == first.due_datetime
-    user_request = transport.requests[0]
+    [request] = transport.requests
+    assert request.data is not None
+    assert json.loads(request.data["resource_types"]) == ["items", "user"]
+    assert changes.timezone == "Asia/Tokyo"
+    [task] = changes.tasks
+    assert task.due_datetime == datetime(2026, 10, 18, 9, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
+
+
+def test_changed_account_time_zone_is_followed_on_the_next_sync() -> None:
+    transport = FakeTransport()
+    transport.respond(with_user({"items": [], "sync_token": "s1"}, "Asia/Tokyo"))
+    transport.respond(with_user({"items": [FLOATING_NINE], "sync_token": "s2"}, "America/New_York"))
+    adapter = TodoistAdapter(transport)
+    adapter.fetch_changes(None)
+
+    changes = adapter.fetch_changes("s1")
+
+    assert changes.timezone == "America/New_York"
+    [task] = changes.tasks
+    assert task.due_datetime == datetime(2026, 10, 18, 9, 0, tzinfo=ZoneInfo("America/New_York"))
+    assert len(transport.requests) == 2
+
+
+def test_calendar_edit_after_a_zone_change_is_written_as_floating_time_in_the_new_zone() -> None:
+    transport = FakeTransport()
+    transport.respond(with_user({"items": [], "sync_token": "s1"}, "Asia/Tokyo"))
+    transport.respond(with_user({"items": [], "sync_token": "s2"}, "America/New_York"))
+    transport.answer(sync_status("ok"))
+    adapter = TodoistAdapter(transport)
+    adapter.fetch_changes(None)
+    adapter.fetch_changes("s1")
+
+    adapter.edit_task(TIMED, replace(TIMED, due_datetime=datetime(2026, 10, 18, 14, 0, tzinfo=UTC)))
+
+    assert transport.requests[2].data is not None
+    [command] = json.loads(transport.requests[2].data["commands"])
+    assert command["args"]["due"] == {"date": "2026-10-18T10:00:00"}
+
+
+def test_sync_that_leaves_out_the_account_keeps_its_last_time_zone() -> None:
+    transport = FakeTransport()
+    transport.respond(with_user({"items": [], "sync_token": "s1"}, "Asia/Tokyo"))
+    transport.respond({"items": [FLOATING_NINE], "sync_token": "s2"})
+    adapter = TodoistAdapter(transport)
+    adapter.fetch_changes(None)
+
+    changes = adapter.fetch_changes("s1")
+
+    assert changes.timezone == "Asia/Tokyo"
+    [task] = changes.tasks
+    assert task.due_datetime == datetime(2026, 10, 18, 9, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
+    assert len(transport.requests) == 2
+
+
+def test_account_is_read_on_its_own_when_the_first_sync_leaves_it_out() -> None:
+    transport = FakeTransport()
+    transport.respond({"items": [FLOATING_NINE], "sync_token": "s2"})
+    transport.respond(with_user({"sync_token": "u"}, "Asia/Tokyo"))
+    adapter = TodoistAdapter(transport)
+
+    changes = adapter.fetch_changes("s1")
+
+    assert changes.timezone == "Asia/Tokyo"
+    [task] = changes.tasks
+    assert task.due_datetime == datetime(2026, 10, 18, 9, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
+    user_request = transport.requests[1]
     assert user_request.data is not None
     assert json.loads(user_request.data["resource_types"]) == ["user"]
     assert user_request.data["sync_token"] == "*"
-    assert len(transport.requests) == 3
 
 
 def test_user_id_and_time_zone_come_from_one_user_read() -> None:

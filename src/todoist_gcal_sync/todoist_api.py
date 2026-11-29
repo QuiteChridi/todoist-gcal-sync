@@ -24,13 +24,14 @@ class CommandRejected(Exception):
 
 
 class TodoistAdapter:
-    """Floating due times are read in `timezone`; when it isn't given, the
-    account's time zone is looked up on first use, together with the
-    account's id."""
+    """Floating due times are read and written in the account's time zone,
+    as the latest `/sync` reported it: every `fetch_changes` asks for the
+    account together with the tasks, so a changed zone is followed from the
+    next cycle on. `timezone`, for tests, fixes the zone instead."""
 
     def __init__(self, transport: Transport, timezone: str | None = None) -> None:
         self._transport = transport
-        self._zone_info = None if timezone is None else ZoneInfo(timezone)
+        self._fixed_zone = timezone
         self._user: Any = None
 
     @classmethod
@@ -43,11 +44,16 @@ class TodoistAdapter:
         return str(self._user_resource()["id"])
 
     def fetch_changes(self, sync_token: str | None) -> TaskChanges:
+        body = self._sync(sync_token or "*", ["items", "user"])
+        if "user" in body:
+            # Not probed whether Todoist leaves it out when the account
+            # didn't change since the token; then the last one still holds.
+            self._user = body["user"]
         zone = self._zone()
-        body = self._sync(sync_token or "*", ["items"])
         return TaskChanges(
             tasks=[_task(item, zone) for item in body["items"]],
             sync_token=body["sync_token"],
+            timezone=str(zone),
         )
 
     def completed_tasks(self, since: datetime, until: datetime) -> list[Task]:
@@ -173,12 +179,12 @@ class TodoistAdapter:
         return response.body
 
     def _zone(self) -> ZoneInfo:
-        if self._zone_info is None:
-            self._zone_info = ZoneInfo(self._user_resource()["tz_info"]["timezone"])
-        return self._zone_info
+        return ZoneInfo(self._fixed_zone or self._user_resource()["tz_info"]["timezone"])
 
     def _user_resource(self) -> Any:
-        """The account, read once: a token always authenticates the same one."""
+        """The account as last reported, read on its own only when no
+        `/sync` reported it yet. Its id never changes: a token always
+        authenticates the same account."""
         if self._user is None:
             self._user = self._sync("*", ["user"])["user"]
         return self._user

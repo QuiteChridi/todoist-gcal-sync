@@ -354,6 +354,68 @@ def test_duration_is_elapsed_time_across_a_daylight_saving_change(world: World) 
     assert world.calendar.writes == []
 
 
+NEW_YORK = ZoneInfo("America/New_York")
+
+
+def test_a_changed_account_time_zone_moves_the_events_of_floating_times_only(
+    world: World,
+) -> None:
+    world.todoist.timezone = "Europe/Vienna"
+    world.todoist.add_task("open", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0))
+    world.todoist.add_task("done", "Call Anna", due_datetime=datetime(2026, 10, 16, 9, 0))
+    world.todoist.add_task(
+        "fixed", "Standup", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=NEW_YORK)
+    )
+    world.todoist.add_task(
+        "plants", "Water plants", due_datetime=datetime(2026, 10, 17, 9, 0), repeat_days=1
+    )
+    world.cycle()
+    world.todoist.complete_task("done")
+    world.todoist.complete_task("plants")
+    world.cycle()
+    world.calendar.writes.clear()
+
+    world.todoist.timezone = "America/New_York"
+    world.cycle()
+
+    # 9:00 in New York is 13:00 UTC; it was 7:00 UTC in Vienna.
+    assert {(e.todoist_id, e.history_copy): e.start for e in world.calendar.events()} == {
+        ("open", False): datetime(2026, 10, 18, 13, 0, tzinfo=UTC),
+        ("done", False): datetime(2026, 10, 16, 13, 0, tzinfo=UTC),
+        ("fixed", False): datetime(2026, 10, 18, 13, 0, tzinfo=UTC),
+        ("plants", False): datetime(2026, 10, 18, 13, 0, tzinfo=UTC),
+        ("plants", True): datetime(2026, 10, 17, 7, 0, tzinfo=UTC),
+    }
+    patched = sorted(
+        event.todoist_id or "" for kind, event in world.calendar.writes if isinstance(event, Event)
+    )
+    assert patched == ["done", "open", "plants"]
+    assert {kind for kind, _ in world.calendar.writes} == {"patch"}
+    _assert_quiet_afterwards(world)
+
+
+def test_a_calendar_edit_after_a_zone_change_is_written_back_in_the_new_zone(
+    world: World,
+) -> None:
+    world.todoist.timezone = "Europe/Vienna"
+    world.todoist.add_task("t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0))
+    world.cycle()
+    world.todoist.timezone = "America/New_York"
+    world.cycle()
+
+    _edit_event(
+        world,
+        start=datetime(2026, 10, 18, 14, 0, tzinfo=UTC),
+        end=datetime(2026, 10, 18, 15, 0, tzinfo=UTC),
+    )
+    world.cycle()
+
+    due = _only_task(world).due_datetime
+    assert due is not None
+    assert (due.tzinfo, due.hour) == (NEW_YORK, 10)
+    _assert_quiet_afterwards(world)
+
+
 def test_cycle_failing_partway_through_updates_and_deletes_is_completed_next_cycle(
     world: World,
 ) -> None:
@@ -1321,6 +1383,7 @@ def test_upgrading_with_the_default_completed_color_or_prefix_reads_everything_o
         todoist=world.store.sync_token("todoist") or "",
         calendar=world.store.sync_token("calendar") or "",
         rules_fingerprint="before the completed color and prefix were configurable",
+        timezone="UTC",
     )
     world.calendar.writes.clear()
 
@@ -1442,6 +1505,7 @@ def test_upgrading_with_the_default_reminders_and_new_task_project_writes_nothin
         todoist=world.store.sync_token("todoist") or "",
         calendar=world.store.sync_token("calendar") or "",
         rules_fingerprint="before event_reminders",
+        timezone="UTC",
     )
     world.calendar.writes.clear()
 
@@ -2684,3 +2748,74 @@ def test_a_recurring_task_counts_once_and_missing_history_copies_not_at_all(
     world.cycle()
 
     assert _undated(world) == sorted(f"t{n}" for n in range(5))
+
+
+def _debug_lines(caplog: pytest.LogCaptureFixture, module: str) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == f"todoist_gcal_sync.{module}" and r.levelno == logging.DEBUG
+    ]
+
+
+def test_debug_log_says_how_each_side_was_read_and_why(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+
+    with caplog.at_level(logging.DEBUG):
+        world.cycle()
+        world.todoist.update_task("t1", content="Write the report")
+        world.cycle()
+        world.todoist.timezone = "Asia/Tokyo"
+        world.calendar.expire_sync_tokens()
+        world.cycle()
+        world.config = replace(world.config, exclude_label="skip")
+        world.cycle()
+
+    assert _debug_lines(caplog, "reads") == [
+        "Todoist: full read (no sync token yet): 1 task",
+        "calendar: full listing (no sync token yet): 0 events",
+        "Todoist: incremental read: 1 task",
+        "calendar: incremental listing: 1 event, 0 deletions",
+        "Todoist: full read (the account's time zone changed from UTC to Asia/Tokyo): 1 task",
+        "calendar: full listing (the sync token expired): 1 event",
+        "Todoist: full read (the rules changed): 1 task",
+        "calendar: incremental listing: 0 events, 0 deletions",
+    ]
+
+
+def test_debug_log_gives_the_outcome_of_each_sync_item(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.todoist.add_task("t2", "Private", due_datetime=TOMORROW_9, labels=("nocal",))
+    world.todoist.add_task("t3", "Someday")
+    world.todoist.add_task("t4", "Old", due_datetime=TOMORROW_9)
+    world.todoist.complete_task("t4")
+
+    with caplog.at_level(logging.DEBUG):
+        world.cycle()
+        world.now += timedelta(days=31)
+        world.todoist.update_task("t4", content="Old, renamed")
+        world.cycle()
+        _edit_event_of(world, "t1", description="My own notes")
+        world.cycle()
+
+    assert _debug_lines(caplog, "engine") == [
+        "task t1, changed in Todoist: 1 write",
+        "task t2, changed in Todoist: no writes, the task is excluded",
+        "task t3, changed in Todoist: no writes, the task has no date",
+        "task t4, changed in Todoist: 1 write",
+        "task t1, changed in the calendar: no writes, echo of our own write",
+        (
+            "task t4, changed in Todoist and the calendar: no writes,"
+            " completed before the history window"
+        ),
+        "task t1, changed in the calendar: 1 write",
+    ]
+
+
+def _edit_event_of(world: World, task_id: str, **changes: object) -> None:
+    [event] = [e for e in world.calendar.events() if e.todoist_id == task_id]
+    world.calendar.user_edits_event(event.id or "", **changes)

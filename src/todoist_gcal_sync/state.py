@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS sync_tokens (
 );
 CREATE TABLE IF NOT EXISTS rules (
     id          INTEGER PRIMARY KEY CHECK (id = 1),
-    fingerprint TEXT NOT NULL
+    fingerprint TEXT NOT NULL,
+    timezone    TEXT
 );
 CREATE TABLE IF NOT EXISTS mappings (
     task_id  TEXT PRIMARY KEY,
@@ -67,6 +68,7 @@ class StateStore:
         self._conn = conn
         self._conn.executescript(_SCHEMA)
         self._add_history_copy_titles()
+        self._add_rules_timezone()
 
     @classmethod
     def open(cls, path: str) -> Self:
@@ -95,10 +97,20 @@ class StateStore:
         row = self._conn.execute("SELECT fingerprint FROM rules").fetchone()
         return None if row is None else row[0]
 
-    def set_sync_tokens(self, todoist: str, calendar: str, rules_fingerprint: str) -> None:
+    def timezone(self) -> str | None:
+        """The Todoist account's time zone the sync tokens were advanced
+        under, or None if none was recorded: a new store, or one from before
+        the zone was recorded."""
+        row = self._conn.execute("SELECT timezone FROM rules").fetchone()
+        return None if row is None else row[0]
+
+    def set_sync_tokens(
+        self, todoist: str, calendar: str, rules_fingerprint: str, timezone: str
+    ) -> None:
         with self._conn:
             self._conn.execute(
-                "INSERT OR REPLACE INTO rules (id, fingerprint) VALUES (1, ?)", (rules_fingerprint,)
+                "INSERT OR REPLACE INTO rules (id, fingerprint, timezone) VALUES (1, ?, ?)",
+                (rules_fingerprint, timezone),
             )
             self._conn.executemany(
                 "INSERT OR REPLACE INTO sync_tokens (side, token) VALUES (?, ?)",
@@ -195,6 +207,14 @@ class StateStore:
                         event_id,
                     ),
                 )
+
+    def _add_rules_timezone(self) -> None:
+        """Give a store from before the zone was recorded the column, empty:
+        its next cycle reads all of Todoist once."""
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(rules)")}
+        if "timezone" not in columns:
+            with self._conn:
+                self._conn.execute("ALTER TABLE rules ADD COLUMN timezone TEXT")
 
     def mappings(self) -> dict[str, str]:
         """Every mapping, as task id → event id."""

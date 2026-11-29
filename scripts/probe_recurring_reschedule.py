@@ -1,28 +1,24 @@
 """Record whether rescheduling a recurring task keeps its recurrence.
 
-Ticket 02. Run against a real account:
+Run against a real account:
 
-    uv run python scripts/probe_recurring_reschedule.py
+    uv run python scripts/probe_recurring_reschedule.py [--env .env]
 
-It reads `TODOIST_API_TOKEN` from `~/.config/todoist-gcal-sync/.env` and creates a
-throwaway project with one recurring task per variant. Each task is rescheduled
-with `item_update` the way the sync will when its event is moved in the
-calendar: either the new date alone, or the new date plus the original
-recurrence `string` and `lang` (and one extra variant with `is_recurring`). It
-covers both date-only and datetime dues, and switching between them (an event
-dragged between all-day and timed), sending either the original string or one
-rewritten to match. The task's `due` is recorded after the update, after closing
-the task once to see what the next occurrence becomes, and once more a few
-seconds later to catch stale reads. It prints a findings summary and deletes the
-project.
+`TODOIST_API_TOKEN` comes from the environment, or else from the `--env` file.
+In a throwaway project, one recurring task per variant in `VARIANTS` is
+rescheduled the way a moved event reschedules it, then completed once. Its
+`due` is recorded after each step, the findings are printed, and the project
+is deleted.
 """
 
+import argparse
 import json
 import sys
 import time
 from datetime import date, timedelta
 from typing import Any
 
+import probe_todoist_sync
 from probe_todoist_sync import Todoist, load_token
 
 # Date-only and datetime recurring tasks, both "every day" so the next
@@ -90,8 +86,12 @@ def show(due: Any) -> str:
     return "`" + json.dumps({k: due.get(k) for k in keys}) + "`"
 
 
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    return probe_todoist_sync.parse_args(argv, description=__doc__)
+
+
 def main() -> None:
-    api = Todoist(load_token())
+    api = Todoist(load_token(parse_args().env))
 
     commands: list[dict[str, Any]] = [
         {

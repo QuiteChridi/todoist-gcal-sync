@@ -25,7 +25,7 @@ An event in the completed color and with the completed prefix, left at the old d
 _Avoid_: Archive event, completed copy
 
 **Floating time**:
-A task's due time with no time zone of its own, such as "9:00" typed in Todoist: wall-clock time wherever the user is. The sync places it in the Todoist account's time zone. A due time with a time zone chosen for the task is a fixed time instead, one exact moment.
+A task's due time with no time zone of its own, such as "9:00" typed in Todoist: wall-clock time wherever the user is. The sync places it in the Todoist account's time zone, and moves its event when that zone changes. A due time with a time zone chosen for the task is a fixed time instead, one exact moment.
 _Avoid_: Local time, naive time
 
 **New-task project**:

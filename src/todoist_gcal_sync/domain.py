@@ -108,6 +108,9 @@ class HistoryCopy:
 class TaskChanges:
     tasks: list[Task]
     sync_token: str
+    timezone: str
+    """The account's time zone as of this read, an IANA name: floating
+    times in `tasks` are read in it."""
 
 
 @dataclass(frozen=True)

@@ -1,29 +1,31 @@
 """Record what Todoist reports after completing, deleting and undating tasks.
 
-Ticket 01. Run against a real account:
+Run against a real account:
 
-    uv run python scripts/probe_todoist_sync.py
+    uv run python scripts/probe_todoist_sync.py [--env .env]
 
-It reads `TODOIST_API_TOKEN` from `~/.config/todoist-gcal-sync/.env`, creates a throwaway project with four
-probe tasks, applies one action per task, and after each action records what
-incremental `/sync` returns. It then records `/tasks/completed/by_completion_date`
-and `/activities` for the probe tasks, writes sanitized payloads to
-`tests/fixtures/todoist/`, prints a findings summary, and deletes the project.
-
-Only the probe tasks are kept in the fixtures. Other items, ids, user ids and
-sync tokens are dropped or replaced with placeholders.
+`TODOIST_API_TOKEN` comes from the environment, or else from the `--env` file.
+In a throwaway project, each task in `PROBES` gets one action, and what Todoist
+reports is written to `tests/fixtures/todoist/`, sanitized to the probe tasks
+and placeholder ids and tokens. The findings are printed, and the project is
+deleted.
 """
 
+import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from todoist_gcal_sync.config import DEFAULT_ENV_FILE, read_env
 
 API = "https://api.todoist.com/api/v1"
 ROOT = Path(__file__).resolve().parent.parent
@@ -48,14 +50,23 @@ USER_ID_KEYS = {
 }
 
 
-def load_token() -> str:
-    env = Path.home() / ".config/todoist-gcal-sync/.env"
-    if env.exists():
-        for line in env.read_text().splitlines():
-            key, _, value = line.partition("=")
-            if key.strip() == "TODOIST_API_TOKEN":
-                return value.strip().strip("'\"")
-    sys.exit(f"TODOIST_API_TOKEN not found in {env}")
+def parse_args(
+    argv: list[str] | None = None, description: str | None = __doc__
+) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=description, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--env", type=Path, default=DEFAULT_ENV_FILE, help="secrets file; the environment wins"
+    )
+    return parser.parse_args(argv)
+
+
+def load_token(env_file: Path, environ: Mapping[str, str] = os.environ) -> str:
+    token = read_env(env_file, environ).get("TODOIST_API_TOKEN")
+    if not token:
+        sys.exit(f"TODOIST_API_TOKEN is not set in the environment or {env_file}")
+    return token
 
 
 class Todoist:
@@ -154,7 +165,7 @@ def find(items: list[dict[str, Any]], task_id: str) -> list[dict[str, Any]]:
 
 
 def main() -> None:
-    api = Todoist(load_token())
+    api = Todoist(load_token(parse_args().env))
     started = datetime.now(UTC) - timedelta(minutes=1)
     raw: dict[str, Any] = {}
 

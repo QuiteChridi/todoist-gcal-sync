@@ -148,3 +148,18 @@ def test_event_reminders_other_than_none_or_default_is_a_config_error(
 ) -> None:
     with pytest.raises(ConfigError, match="event_reminders must be none or default"):
         load(tmp_path, f"event_reminders: {value}\n")
+
+
+def test_log_level_defaults_to_info(tmp_path: Path) -> None:
+    assert load(tmp_path, "").log_level == "info"
+
+
+@pytest.mark.parametrize("level", ["debug", "info", "warning", "error"])
+def test_log_level_is_read(tmp_path: Path, level: str) -> None:
+    assert load(tmp_path, f"log_level: {level}\n").log_level == level
+
+
+@pytest.mark.parametrize("value", ["verbose", "DEBUG", "10", "true"])
+def test_log_level_other_than_the_four_names_is_a_config_error(tmp_path: Path, value: str) -> None:
+    with pytest.raises(ConfigError, match="log_level must be debug, info, warning or error"):
+        load(tmp_path, f"log_level: {value}\n")

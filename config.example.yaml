@@ -71,3 +71,6 @@ create_tasks_from_events: true
 # cycle patches every open event. A change never needs a fresh calendar and
 # state.
 event_reminders: none
+
+# debug, info, warning or error. A change never touches events or tasks.
+log_level: info

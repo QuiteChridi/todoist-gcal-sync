@@ -116,3 +116,18 @@ def test_history_copies_outlive_the_tasks_live_event() -> None:
 
     assert store.synced() == {}
     assert [(c.task_id, c.occurrence) for c in store.history_copies()] == [("t1", "2026-10-18")]
+
+
+def test_an_older_store_keeps_its_rules_and_has_no_time_zone_until_the_next_commit() -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.execute(
+        "CREATE TABLE rules (id INTEGER PRIMARY KEY CHECK (id = 1), fingerprint TEXT NOT NULL)"
+    )
+    conn.execute("INSERT INTO rules VALUES (1, 'old rules')")
+    conn.commit()
+
+    store = StateStore(conn)
+
+    assert (store.rules_fingerprint(), store.timezone()) == ("old rules", None)
+    store.set_sync_tokens("t", "c", rules_fingerprint="new rules", timezone="Asia/Tokyo")
+    assert (store.rules_fingerprint(), store.timezone()) == ("new rules", "Asia/Tokyo")
