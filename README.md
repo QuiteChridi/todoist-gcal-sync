@@ -248,7 +248,9 @@ sudo chown 1000 secrets/service-account.json && chmod 600 secrets/service-accoun
 
 ## Contributing
 
-Issues and pull requests are welcome on [GitHub](https://github.com/QuiteChridi/todoist-gcal-sync/issues). If a feature is missing, feel free to build it.
+Issues and pull requests are welcome. [Open an issue](https://github.com/QuiteChridi/todoist-gcal-sync/issues/new/choose) with the bug report or feature request form. If a feature is missing, feel free to build it.
+
+Report security problems privately as described in [`SECURITY.md`](SECURITY.md), not in an issue.
 
 To work on the code, install [uv](https://docs.astral.sh/uv/), then run the linter, the formatter check, the type checker and the tests. CI runs the same checks on every push to `main` and every pull request:
 

@@ -1,0 +1,60 @@
+name: Bug report
+description: Something the sync did wrong, or a crash.
+labels: ["bug", "needs-triage"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Logged at startup as `starting v…` (Docker Compose, see `docker compose logs`) or `dry run v…` (local `uv run`).
+      placeholder: v1.2.3
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: How it runs
+      options:
+        - Docker Compose
+        - Locally with `uv run`
+    validations:
+      required: true
+  - type: dropdown
+    id: dry_run
+    attributes:
+      label: "`dry_run`"
+      options:
+        - "On (`dry_run: true`)"
+        - "Off (`dry_run: false`)"
+    validations:
+      required: true
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened
+      description: What the sync did, and the steps that led to it.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        > [!WARNING]
+        > Logs can contain secrets and personal data. Before pasting, remove the Todoist API token, anything from the Google service-account key, the healthchecks.io ping URL, calendar IDs and personal task titles.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: Redacted as the warning above says.
+      render: text
+  - type: textarea
+    id: config
+    attributes:
+      label: "`config.yaml`"
+      description: With project names removed.
+      render: yaml
