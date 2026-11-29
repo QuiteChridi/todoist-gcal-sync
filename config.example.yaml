@@ -1,5 +1,7 @@
 # Copy to config.yaml (gitignored) and adjust. How the sync behaves; which
-# accounts and calendar it syncs is set in .env.
+# accounts and calendar it syncs is set in .env. The state belongs to that
+# calendar and Todoist account: to switch either, start over with a fresh
+# state, as README.md › Starting over describes.
 
 # Length of events for timed tasks that have no duration.
 default_duration_minutes: 60

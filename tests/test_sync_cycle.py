@@ -1,4 +1,5 @@
 import logging
+import sqlite3
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -11,6 +12,7 @@ from todoist_gcal_sync.config import Config, load_config
 from todoist_gcal_sync.domain import Event, Task
 from todoist_gcal_sync.engine import run_cycle
 from todoist_gcal_sync.event_content import EventContent, Names
+from todoist_gcal_sync.reads import MassDeletion, StateMismatch
 from todoist_gcal_sync.scope import NewTaskProjectError
 from todoist_gcal_sync.state import StateStore
 
@@ -2506,3 +2508,179 @@ def test_a_retried_cycle_adopts_an_event_inserted_before_its_mapping_was_recorde
     [event] = world.calendar.events()
     assert event.todoist_id == "t1"
     _assert_quiet_afterwards(world)
+
+
+@pytest.mark.parametrize("token_expired", [False, True])
+def test_a_state_store_refuses_another_calendar(world: World, token_expired: bool) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    tasks_before = world.todoist.tasks()
+    world.calendar = FakeCalendar(now=NOW, calendar_id="new@group.calendar.google.com")
+    if token_expired:
+        world.calendar.expire_sync_tokens()
+
+    with pytest.raises(StateMismatch) as refused:
+        world.cycle()
+
+    assert "todoist@group.calendar.google.com" in str(refused.value)
+    assert "new@group.calendar.google.com" in str(refused.value)
+    assert "Starting over" in str(refused.value)
+    assert world.calendar.writes == []
+    assert world.todoist.tasks() == tasks_before
+
+
+def test_a_state_store_refuses_another_todoist_account(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    events_before = world.calendar.events()
+    world.calendar.writes.clear()
+    world.todoist = FakeTodoist(now=NOW, user_id="2002")
+    world.todoist.add_task("t9", "Someone else's task", due_datetime=TOMORROW_9)
+    tasks_before = world.todoist.tasks()
+
+    with pytest.raises(StateMismatch) as refused:
+        world.cycle()
+
+    assert "Todoist account 1001" in str(refused.value)
+    assert "account 2002" in str(refused.value)
+    assert world.todoist.tasks() == tasks_before
+    assert "Starting over" in str(refused.value)
+    assert world.calendar.writes == []
+    assert world.calendar.events() == events_before
+
+
+def test_a_state_store_from_before_the_identity_was_recorded_takes_on_the_configured_one(
+    world: World, tmp_path: Path
+) -> None:
+    path = str(tmp_path / "state.sqlite")
+    world.store = StateStore.open(path)
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    # A store from before the identity was recorded has no identity table.
+    with sqlite3.connect(path) as conn:
+        conn.execute("DROP TABLE identity")
+    world.store = StateStore.open(path)
+    world.todoist.update_task("t1", content="Write the report")
+
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.summary == "Write the report"
+    world.calendar = FakeCalendar(now=NOW, calendar_id="new@group.calendar.google.com")
+    with pytest.raises(StateMismatch):
+        world.cycle()
+
+
+def test_a_first_cycle_that_fails_partway_still_ties_the_state_to_its_calendar(
+    world: World,
+) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.todoist.add_task("t2", "Call Anna", due_datetime=TOMORROW_9)
+    world.calendar.failing_tasks = {"t2"}
+    with pytest.raises(CalendarUnavailable):
+        world.cycle()
+    world.calendar = FakeCalendar(now=NOW, calendar_id="new@group.calendar.google.com")
+
+    with pytest.raises(StateMismatch):
+        world.cycle()
+
+
+def test_a_state_store_names_both_sides_when_both_differ(world: World) -> None:
+    world.cycle()
+    world.calendar = FakeCalendar(now=NOW, calendar_id="new@group.calendar.google.com")
+    world.todoist = FakeTodoist(now=NOW, user_id="2002")
+
+    with pytest.raises(StateMismatch) as refused:
+        world.cycle()
+
+    assert "new@group.calendar.google.com" in str(refused.value)
+    assert "account 2002" in str(refused.value)
+
+
+def test_a_dry_run_refuses_another_calendar_too(world: World) -> None:
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    world.config = replace(world.config, dry_run=True)
+    world.calendar = FakeCalendar(now=NOW, calendar_id="new@group.calendar.google.com")
+
+    with pytest.raises(StateMismatch):
+        world.cycle()
+
+
+def test_a_dry_run_records_no_identity(world: World) -> None:
+    world.config = replace(world.config, dry_run=True)
+    world.todoist.add_task("t1", "Write report", due_datetime=TOMORROW_9)
+    world.cycle()
+    world.config = replace(world.config, dry_run=False)
+    world.calendar = FakeCalendar(now=NOW, calendar_id="new@group.calendar.google.com")
+
+    world.cycle()
+
+    [event] = world.calendar.events()
+    assert event.todoist_id == "t1"
+
+
+def _sync_tasks(world: World, count: int) -> None:
+    for n in range(count):
+        world.todoist.add_task(f"t{n}", f"Task {n}", due_datetime=TOMORROW_9)
+    world.cycle()
+
+
+def _user_deletes_events_unreported(world: World, count: int) -> None:
+    """Delete the events of the first `count` tasks, then expire the sync
+    tokens, so the deletions show only as events missing from a full listing."""
+    events = {e.todoist_id: e for e in world.calendar.events()}
+    for n in range(count):
+        world.calendar.user_deletes_event(events[f"t{n}"].id or "")
+    world.calendar.expire_sync_tokens()
+
+
+def _undated(world: World) -> list[str]:
+    return sorted(t.id for t in world.todoist.tasks() if t.due_datetime is None)
+
+
+def test_a_full_listing_missing_most_mapped_events_removes_no_due_date(world: World) -> None:
+    _sync_tasks(world, 10)
+    _user_deletes_events_unreported(world, 6)
+    world.calendar.writes.clear()
+
+    with pytest.raises(MassDeletion) as refused:
+        world.cycle()
+
+    assert "6 of 10" in str(refused.value)
+    assert "Starting over" in str(refused.value)
+    assert _undated(world) == []
+    assert world.calendar.writes == []
+
+
+@pytest.mark.parametrize(("synced", "deleted"), [(40, 3), (10, 5), (9, 5)])
+def test_a_full_listing_missing_few_mapped_events_removes_their_due_dates(
+    world: World, synced: int, deleted: int
+) -> None:
+    _sync_tasks(world, synced)
+    _user_deletes_events_unreported(world, deleted)
+
+    world.cycle()
+
+    assert _undated(world) == sorted(f"t{n}" for n in range(deleted))
+
+
+def test_a_recurring_task_counts_once_and_missing_history_copies_not_at_all(
+    world: World,
+) -> None:
+    for n in range(10):
+        world.todoist.add_task(f"t{n}", f"Task {n}", due_datetime=TOMORROW_9, repeat_days=1)
+    world.cycle()
+    world.todoist.now = LATER
+    for n in range(10):
+        world.todoist.complete_task(f"t{n}")
+    world.cycle()
+    copies = [e for e in world.calendar.events() if e.history_copy]
+    assert len(copies) == 10
+    for copy in copies:
+        world.calendar.user_deletes_event(copy.id or "")
+    _user_deletes_events_unreported(world, 5)
+
+    world.cycle()
+
+    assert _undated(world) == sorted(f"t{n}" for n in range(5))

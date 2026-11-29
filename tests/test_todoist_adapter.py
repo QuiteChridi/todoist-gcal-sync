@@ -173,6 +173,27 @@ def test_account_time_zone_is_looked_up_once_when_not_given() -> None:
     assert len(transport.requests) == 3
 
 
+def test_user_id_and_time_zone_come_from_one_user_read() -> None:
+    transport = FakeTransport()
+    transport.respond(
+        {
+            "user": {"id": "4711", "tz_info": {"timezone": "Asia/Tokyo", "gmt_string": "+09:00"}},
+            "sync_token": "u",
+        }
+    )
+    transport.respond({"items": [], "sync_token": "s1"})
+    adapter = TodoistAdapter(transport)
+
+    assert adapter.user_id() == "4711"
+    assert adapter.user_id() == "4711"
+    adapter.fetch_changes(None)
+
+    assert len(transport.requests) == 2
+    user_data = transport.requests[0].data
+    assert user_data is not None
+    assert json.loads(user_data["resource_types"]) == ["user"]
+
+
 def test_error_response_raises_api_error() -> None:
     transport = FakeTransport()
     transport.respond({"error": "Unauthorized"}, status=401)

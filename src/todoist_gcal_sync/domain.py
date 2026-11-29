@@ -127,3 +127,17 @@ class EventChanges:
 @dataclass(frozen=True)
 class SyncTokenExpired:
     """The calendar no longer accepts the sync token; a full listing is needed."""
+
+
+@dataclass(frozen=True)
+class Identity:
+    """The calendar and the Todoist account a state store was built for."""
+
+    calendar_id: str
+    todoist_user_id: str
+
+
+class CycleRefused(Exception):
+    """The cycle stopped before acting on what it read, because going on
+    could do lasting harm. The message says why and what to do; every cycle
+    fails the same way until the operator acts."""

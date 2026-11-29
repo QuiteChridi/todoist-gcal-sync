@@ -8,7 +8,7 @@
 ![Docker Compose](https://img.shields.io/badge/runs%20on-Docker%20Compose-2496ED?logo=docker&logoColor=white)
 ![Self-hosted](https://img.shields.io/badge/self--hosted-no%20third%20parties-success)
 
-[Features](#features) · [Setup](#setup) · [Configuration](#configuration) · [Operations](#operations) · [Troubleshooting](#troubleshooting)
+[Features](#features) · [Setup](#setup) · [Configuration](#configuration) · [Starting over](#starting-over) · [Operations](#operations) · [Troubleshooting](#troubleshooting)
 
 </div>
 
@@ -219,9 +219,20 @@ Before updating, check [`CHANGELOG.md`](CHANGELOG.md) for changes marked **Opera
 
 The SQLite state (task ↔ event mapping, snapshots and sync tokens) lives on the `state` named volume, mounted at `/data`. It survives rebuilds, restarts and `docker compose down`. Only `docker compose down -v` deletes it.
 
+## Starting over
+
+The state is tied to one calendar and one Todoist account. To switch either, start with a fresh state:
+
+1. Set the new `GOOGLE_CALENDAR_ID` (see [Setup › 4](#4-create-the-todoist-calendar)) or `TODOIST_API_TOKEN` (see [Setup › 2](#2-get-your-todoist-api-token)).
+2. Delete the state: `docker compose down -v`.
+3. Continue with [Setup › 8](#8-preview-the-sync-optional).
+
+Existing history copies are not recreated. The old calendar keeps its now-unsynced events.
+
 ## Operations
 
 - **Logs:** `docker compose logs -f`. A failed cycle logs `cycle failed` with the traceback and sends no ping; the next cycle runs as usual.
+- **Refusals:** a cycle writes nothing and logs `cycle refused:` with what to do when the state belongs to another calendar or Todoist account, or when the calendar suddenly lacks the events of most synced tasks (which would remove their due dates).
 - **Alerts:** if no cycle succeeds within the period plus grace time, healthchecks.io emails you, and emails again once the sync recovers.
 - **Restarts:** the service uses `restart: unless-stopped`, so it comes back after a crash or reboot.
 

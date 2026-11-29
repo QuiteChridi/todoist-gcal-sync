@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from typing import Protocol
 
 from todoist_gcal_sync.config import Config
-from todoist_gcal_sync.domain import Event, HistoryCopy, Project, Task
+from todoist_gcal_sync.domain import Event, HistoryCopy, Identity, Project, Task
 from todoist_gcal_sync.event_content import EventContent
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.state import StateStore
@@ -278,6 +278,11 @@ type Intent = (
 
 
 class Writes(Protocol):
+    def record_identity(self, identity: Identity) -> None:
+        """Record which calendar and Todoist account the state belongs to,
+        or nothing in a dry run."""
+        ...
+
     def perform(self, intent: Intent) -> None:
         """Carry out the intent, or only log it in a dry run."""
         ...
@@ -301,6 +306,10 @@ class LiveWrites:
         self._calendar = calendar
         self._store = store
 
+    def record_identity(self, identity: Identity) -> None:
+        if self._store.identity() != identity:
+            self._store.record_identity(identity)
+
     def perform(self, intent: Intent) -> None:
         # Each intent records its write as soon as its side confirms it, so a
         # retry after a failed cycle compares against what was really written
@@ -318,6 +327,9 @@ class LiveWrites:
 
 
 class DryRunWrites:
+    def record_identity(self, identity: Identity) -> None:
+        pass
+
     def perform(self, intent: Intent) -> None:
         log.info("dry run: would %s", intent.describe())
 

@@ -1,5 +1,6 @@
-"""The SQLite state store: sync tokens, the task↔event mapping, and the
-last-synced snapshot of each task and each event."""
+"""The SQLite state store: the calendar and Todoist account it belongs to,
+sync tokens, the task↔event mapping, and the last-synced snapshot of each
+task and each event."""
 
 import sqlite3
 from dataclasses import dataclass
@@ -7,11 +8,16 @@ from datetime import UTC, date, datetime
 from typing import Literal, Self
 
 from todoist_gcal_sync import snapshot
-from todoist_gcal_sync.domain import Event, HistoryCopy, Task
+from todoist_gcal_sync.domain import Event, HistoryCopy, Identity, Task
 
 Side = Literal["todoist", "calendar"]
 
 _SCHEMA = """
+CREATE TABLE IF NOT EXISTS identity (
+    id              INTEGER PRIMARY KEY CHECK (id = 1),
+    calendar_id     TEXT NOT NULL,
+    todoist_user_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sync_tokens (
     side  TEXT PRIMARY KEY,
     token TEXT NOT NULL
@@ -65,6 +71,20 @@ class StateStore:
     @classmethod
     def open(cls, path: str) -> Self:
         return cls(sqlite3.connect(path))
+
+    def identity(self) -> Identity | None:
+        """The calendar and Todoist account the state belongs to, or None
+        when none is recorded yet: a new store, or one from before the
+        identity was recorded."""
+        row = self._conn.execute("SELECT calendar_id, todoist_user_id FROM identity").fetchone()
+        return None if row is None else Identity(*row)
+
+    def record_identity(self, identity: Identity) -> None:
+        with self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO identity (id, calendar_id, todoist_user_id) VALUES (1, ?, ?)",
+                (identity.calendar_id, identity.todoist_user_id),
+            )
 
     def sync_token(self, side: Side) -> str | None:
         row = self._conn.execute("SELECT token FROM sync_tokens WHERE side = ?", (side,)).fetchone()

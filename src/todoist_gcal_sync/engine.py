@@ -48,6 +48,8 @@ def run_cycle(
 ) -> None:
     observation = observe(todoist, calendar, store, config, clock())
     writes = writes_for(config, todoist, calendar, store)
+    # Before the first write: a cycle that fails partway still leaves mappings.
+    writes.record_identity(observation.identity)
     for sync_item in observation.sync_items:
         for intent in _reconcile(sync_item, observation.context):
             writes.perform(intent)

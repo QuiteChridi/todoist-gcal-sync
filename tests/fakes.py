@@ -41,9 +41,10 @@ INBOX = "inbox"
 
 
 class FakeTodoist:
-    def __init__(self, now: datetime) -> None:
+    def __init__(self, now: datetime, user_id: str = "1001") -> None:
         self.now = now
         """The time stamped on changes; tests move it to order changes."""
+        self._user_id = user_id
         self._version = 0
         self._tasks: dict[str, Task] = {}
         self._changed_at: dict[str, int] = {}
@@ -135,6 +136,9 @@ class FakeTodoist:
 
     # -- TodoistPort --
 
+    def user_id(self) -> str:
+        return self._user_id
+
     def fetch_changes(self, sync_token: str | None) -> TaskChanges:
         since = -1 if sync_token is None else int(sync_token)
         changed = [t for t in self._tasks.values() if self._changed_at[t.id] > since]
@@ -205,9 +209,12 @@ class CalendarUnavailable(Exception):
 
 
 class FakeCalendar:
-    def __init__(self, now: datetime) -> None:
+    def __init__(
+        self, now: datetime, calendar_id: str = "todoist@group.calendar.google.com"
+    ) -> None:
         self.now = now
         """The time stamped on changes; tests move it to order changes."""
+        self.calendar_id = calendar_id
         self._version = 0
         self._next_id = 1
         self._events: dict[str, Event] = {}

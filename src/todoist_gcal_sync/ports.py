@@ -15,6 +15,11 @@ from todoist_gcal_sync.domain import (
 
 
 class TodoistPort(Protocol):
+    def user_id(self) -> str:
+        """The id of the account the token authenticates. A method, unlike
+        the calendar's id: the token alone doesn't tell, Todoist does."""
+        ...
+
     def fetch_changes(self, sync_token: str | None) -> TaskChanges:
         """Tasks changed since `sync_token`, or every task when it is None."""
         ...
@@ -66,6 +71,11 @@ class TodoistPort(Protocol):
 
 
 class CalendarPort(Protocol):
+    @property
+    def calendar_id(self) -> str:
+        """The id of the calendar the port reads and writes."""
+        ...
+
     def list_changes(self, sync_token: str | None) -> EventChanges | SyncTokenExpired:
         """Events changed since `sync_token`, or every event when it is None.
 

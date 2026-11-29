@@ -15,10 +15,12 @@ from datetime import UTC, datetime, timedelta
 
 from todoist_gcal_sync.config import Config
 from todoist_gcal_sync.domain import (
+    CycleRefused,
     DeletedEvent,
     Event,
     EventChanges,
     HistoryCopy,
+    Identity,
     Project,
     RecurringCompletion,
     SyncTokenExpired,
@@ -29,10 +31,36 @@ from todoist_gcal_sync.ports import CalendarPort, TodoistPort
 from todoist_gcal_sync.scope import excluded_project_ids, new_task_project
 from todoist_gcal_sync.state import StateStore, Synced
 
+STARTING_OVER_URL = "https://github.com/QuiteChridi/todoist-gcal-sync#starting-over"
+
+_START_OVER = (
+    f"start over with a fresh state, as README › Starting over describes: {STARTING_OVER_URL}"
+)
+
+
 RULES_VERSION = 2
 """Bump when a code change should reach tasks that haven't changed: which
 tasks are synced, or what their events contain. The next cycle then reads all
 of Todoist once."""
+
+
+class StateMismatch(CycleRefused):
+    """The state store belongs to another calendar or Todoist account than
+    the configured one. Its mapping and snapshots say nothing about this
+    calendar or account, so acting on them would leave the calendar empty or
+    take every synced task's date away."""
+
+
+MASS_DELETION_MIN_MAPPED = 10
+"""The safety net against a mass deletion only holds with at least this many
+mapped tasks, so a few tasks can still all be deleted at once."""
+
+
+class MassDeletion(CycleRefused):
+    """A complete listing misses more than half of the mapped tasks' live
+    events. That is more likely a calendar that isn't the one the state was
+    built for, or emptied by accident, than the user's deletions, which
+    would take away every one of those tasks' dates."""
 
 
 @dataclass(frozen=True)
@@ -110,9 +138,10 @@ class Commit:
 
 @dataclass(frozen=True)
 class Observation:
-    """What a cycle read: its sync items, the facts that span them, and what
-    to commit after the writes."""
+    """What a cycle read: whom the state belongs to, its sync items, the
+    facts that span them, and what to commit after the writes."""
 
+    identity: Identity
     sync_items: list[SyncItem]
     context: Context
     commit: Commit
@@ -121,7 +150,11 @@ class Observation:
 def observe(
     todoist: TodoistPort, calendar: CalendarPort, store: StateStore, config: Config, now: datetime
 ) -> Observation:
-    """Read the cycle's changes from both sides and the state store."""
+    """Read the cycle's changes from both sides and the state store.
+
+    Raises `StateMismatch` before reading any change when the state store
+    belongs to another calendar or Todoist account."""
+    identity = _check_identity(todoist, calendar, store)
     fingerprint = _rules_fingerprint(config)
     # Incremental sync only reports changed tasks, so when the rules changed,
     # read every task once to apply them to tasks that haven't changed since.
@@ -177,6 +210,7 @@ def observe(
         rules_changed=rules_changed,
     )
     return Observation(
+        identity,
         sync_items,
         context,
         Commit(
@@ -184,6 +218,28 @@ def observe(
             calendar_token=event_changes.sync_token,
             rules_fingerprint=fingerprint,
         ),
+    )
+
+
+def _check_identity(todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> Identity:
+    """The configured identity, if the state store has no other recorded."""
+    identity = Identity(calendar.calendar_id, todoist.user_id())
+    recorded = store.identity()
+    if recorded is None or recorded == identity:
+        return identity
+    differences: list[str] = []
+    if recorded.calendar_id != identity.calendar_id:
+        differences.append(
+            f"calendar {recorded.calendar_id!r}, but GOOGLE_CALENDAR_ID is {identity.calendar_id!r}"
+        )
+    if recorded.todoist_user_id != identity.todoist_user_id:
+        differences.append(
+            f"Todoist account {recorded.todoist_user_id}, but TODOIST_API_TOKEN is for"
+            f" account {identity.todoist_user_id}"
+        )
+    raise StateMismatch(
+        f"Refusing to sync: the state belongs to {'; and to '.join(differences)}."
+        f" Nothing was written. To sync another calendar or Todoist account, {_START_OVER}"
     )
 
 
@@ -310,11 +366,13 @@ def _join(
         # Nobody says when they were deleted. The last write to the task's
         # event is the best lower bound, so a task changed since then still
         # counts as changed after the deletion.
-        deleted += [
+        missing = [
             DeletedEvent(stored.event.id, deleted_at=stored.event.updated)
             for stored in synced.values()
             if stored.event.id is not None and stored.event.id not in reported
         ]
+        _check_mass_deletion(len(missing), len(synced))
+        deleted += missing
     for change in deleted:
         # Unmapped: the echo of our own delete.
         if (task_id := task_for_event.get(change.id)) is not None:
@@ -362,6 +420,21 @@ def _join(
         ),
         *(sync_item(task_id) for task_id in task_ids),
     ]
+
+
+def _check_mass_deletion(missing: int, mapped: int) -> None:
+    """Refuse to infer the deletion of more than half of the mapped tasks'
+    live events. History copies don't count: a missing one removes no date."""
+    if mapped < MASS_DELETION_MIN_MAPPED or missing * 2 <= mapped:
+        return
+    raise MassDeletion(
+        f"Refusing to sync: the calendar no longer lists the events of {missing} of {mapped}"
+        " synced tasks. Taken as deleted, every one of them would lose its due date in"
+        " Todoist, so nothing was written. If GOOGLE_CALENDAR_ID points to another"
+        f" calendar, set it back, or {_START_OVER}. If you deleted the events yourself, restore"
+        " them from the calendar's trash, wait for one cycle to pass, and delete them"
+        " again: deletions the calendar reports as they happen are never refused."
+    )
 
 
 def _named_task(item: SyncItem) -> Task | None:

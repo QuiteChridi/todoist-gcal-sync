@@ -19,6 +19,7 @@ from typing import NoReturn, Protocol
 
 from todoist_gcal_sync import __version__
 from todoist_gcal_sync.config import DEFAULT_KEY_FILE, load_config, load_secrets
+from todoist_gcal_sync.domain import CycleRefused
 from todoist_gcal_sync.engine import run_cycle
 from todoist_gcal_sync.google_calendar import GoogleCalendarAdapter
 from todoist_gcal_sync.healthchecks import HealthchecksPinger
@@ -43,6 +44,9 @@ def run_forever(
     while True:
         try:
             cycle()
+        except CycleRefused as refused:
+            # Not a fault to debug: the message says what the operator has to do.
+            log.error("cycle refused: %s", refused)
         except Exception:
             # No ping, so healthchecks.io alerts if failures persist. Each
             # cycle is safe to retry, so the next one simply tries again.

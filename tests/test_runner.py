@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from todoist_gcal_sync.domain import CycleRefused
 from todoist_gcal_sync.runner import Pinger, main, parse_args, run_forever
 
 
@@ -71,6 +72,24 @@ def test_failed_cycle_logs_the_error_skips_the_ping_and_the_next_cycle_still_run
     [record] = caplog.records
     assert "cycle failed" in record.getMessage()
     assert record.exc_info is not None and "Todoist is down" in str(record.exc_info[1])
+
+
+def test_refused_cycle_logs_only_its_reason_and_skips_the_ping(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    pinger = FakePinger()
+
+    def cycle() -> None:
+        raise CycleRefused("Refusing to sync: see README › Starting over")
+
+    with caplog.at_level(logging.ERROR):
+        run(cycle, pinger, cycles=2)
+
+    assert pinger.pings == 0
+    assert [r.getMessage() for r in caplog.records] == [
+        "cycle refused: Refusing to sync: see README › Starting over"
+    ] * 2
+    assert all(r.exc_info is None for r in caplog.records)
 
 
 class UnreachablePinger:

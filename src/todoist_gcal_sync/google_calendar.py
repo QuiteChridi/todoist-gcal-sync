@@ -18,6 +18,7 @@ SCOPE = "https://www.googleapis.com/auth/calendar.events"
 class GoogleCalendarAdapter:
     def __init__(self, transport: Transport, calendar_id: str) -> None:
         self._transport = transport
+        self.calendar_id = calendar_id
         self._events_url = f"{API}/calendars/{quote(calendar_id, safe='')}/events"
 
     @classmethod

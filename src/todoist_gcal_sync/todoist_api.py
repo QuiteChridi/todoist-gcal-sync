@@ -25,17 +25,22 @@ class CommandRejected(Exception):
 
 class TodoistAdapter:
     """Floating due times are read in `timezone`; when it isn't given, the
-    account's time zone is looked up on first use."""
+    account's time zone is looked up on first use, together with the
+    account's id."""
 
     def __init__(self, transport: Transport, timezone: str | None = None) -> None:
         self._transport = transport
         self._zone_info = None if timezone is None else ZoneInfo(timezone)
+        self._user: Any = None
 
     @classmethod
     def from_token(cls, api_token: str) -> Self:
         session = requests.Session()
         session.headers["Authorization"] = f"Bearer {api_token}"
         return cls(RequestsTransport(session))
+
+    def user_id(self) -> str:
+        return str(self._user_resource()["id"])
 
     def fetch_changes(self, sync_token: str | None) -> TaskChanges:
         zone = self._zone()
@@ -169,9 +174,14 @@ class TodoistAdapter:
 
     def _zone(self) -> ZoneInfo:
         if self._zone_info is None:
-            body = self._sync("*", ["user"])
-            self._zone_info = ZoneInfo(body["user"]["tz_info"]["timezone"])
+            self._zone_info = ZoneInfo(self._user_resource()["tz_info"]["timezone"])
         return self._zone_info
+
+    def _user_resource(self) -> Any:
+        """The account, read once: a token always authenticates the same one."""
+        if self._user is None:
+            self._user = self._sync("*", ["user"])["user"]
+        return self._user
 
     def _sync(self, sync_token: str, resource_types: list[str]) -> Any:
         url = f"{API}/sync"
