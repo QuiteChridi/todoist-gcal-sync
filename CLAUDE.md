@@ -14,7 +14,7 @@ Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agen
 
 ### Config options
 
-Each option's comment in `config.example.yaml` states what changing it does to existing events and tasks, and when starting over with a fresh calendar and state is safer.
+When changing an option in `config.example.yaml` affects existing events or tasks, its comment says how, and when starting over with a fresh calendar and state is safer.
 
 ### Releasing
 
