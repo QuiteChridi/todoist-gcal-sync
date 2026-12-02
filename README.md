@@ -8,11 +8,36 @@
 ![Docker Compose](https://img.shields.io/badge/runs%20on-Docker%20Compose-2496ED?logo=docker&logoColor=white)
 ![Self-hosted](https://img.shields.io/badge/self--hosted-no%20third%20parties-success)
 
-[Features](#features) · [Setup](#setup) · [Configuration](#configuration) · [Starting over](#starting-over) · [Operations](#operations) · [Troubleshooting](#troubleshooting)
-
 </div>
 
 ---
+
+## Contents
+
+- [Overview](#overview)
+- [Is it right for you?](#is-it-right-for-you)
+- [Compared to the built-in integration](#compared-to-the-built-in-integration)
+- [Features](#features)
+  - [Todoist → Calendar](#todoist--calendar)
+  - [Calendar → Todoist](#calendar--todoist)
+  - [General](#general)
+  - [Current limitations](#current-limitations)
+- [Setup](#setup)
+  - [1. Download the release files](#1-download-the-release-files)
+  - [2. Get your Todoist API token](#2-get-your-todoist-api-token)
+  - [3. Create a Google service account](#3-create-a-google-service-account)
+  - [4. Create the "Todoist" calendar](#4-create-the-todoist-calendar)
+  - [5. Set up healthchecks.io (optional)](#5-set-up-healthchecksio-optional)
+  - [6. Adjust `config.yaml`](#6-adjust-configyaml)
+  - [7. Disconnect the built-in integration](#7-disconnect-the-built-in-integration)
+  - [8. Preview the sync (optional)](#8-preview-the-sync-optional)
+  - [9. Go live](#9-go-live)
+- [Configuration](#configuration)
+- [Updating](#updating)
+- [Starting over](#starting-over)
+- [Operations](#operations)
+- [Troubleshooting](#troubleshooting)
+- [Contributing](#contributing)
 
 ## Overview
 
@@ -25,14 +50,22 @@ I mainly built it for myself because Todoist's built-in Google Calendar integrat
 
 ## Is it right for you?
 
-| ✅ A good fit if you... | ❌ Probably not for you if you... |
-| --- | --- |
-| want a free solution | don't have a (home) server |
-| don't want to share your Todoist or Google data with a third party | prefer paying for something that works out of the box |
-| are comfortable hosting a service yourself | want software backed by a large team |
-| prefer open source software | don't want a separate calendar for your tasks |
-| miss features in Todoist's built-in sync | use a calendar other than Google Calendar |
-| would rather build a missing feature than work around it ([contributions welcome](#contributing)) | |
+**✅ A good fit if you:**
+
+- want a free solution
+- don't want to share your Todoist or Google data with a third party
+- are comfortable hosting a service yourself
+- prefer open source software
+- miss features in Todoist's built-in sync
+- would rather build a missing feature than work around it ([contributions welcome](#contributing))
+
+**❌ Probably not for you if you:**
+
+- don't have a (home) server
+- prefer paying for something that works out of the box
+- want software backed by a large team
+- don't want to use a separate calendar for your tasks
+- use a calendar other than Google Calendar
 
 ## Compared to the built-in integration
 
@@ -176,8 +209,6 @@ To check the plan once without Docker, run a single dry-run cycle from a clone w
 ```sh
 uv run python -m todoist_gcal_sync.dry_run
 ```
-
-It reads `config.yaml` and `.env` from the working directory; `--config` and `--env` point elsewhere.
 
 ### 9. Go live
 
