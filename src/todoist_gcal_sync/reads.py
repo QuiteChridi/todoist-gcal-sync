@@ -27,6 +27,7 @@ from todoist_gcal_sync.domain import (
     RecurringCompletion,
     SyncTokenExpired,
     Task,
+    TaskChanges,
 )
 from todoist_gcal_sync.event_content import EventContent, Names, adopted_history_copy
 from todoist_gcal_sync.ports import CalendarPort, TodoistPort
@@ -191,6 +192,14 @@ def observe(
         )
     else:
         log.debug("Todoist: incremental read: %s", count(task_changes.tasks, "task"))
+    synced = store.synced()
+    task_changes = _with_vanished_tasks(
+        todoist,
+        task_changes,
+        synced,
+        full_read=bool(full_read_reason),
+        cutoff=now - timedelta(days=config.history_window_days),
+    )
 
     calendar_token = store.sync_token("calendar")
     event_changes = calendar.list_changes(calendar_token)
@@ -213,7 +222,6 @@ def observe(
             count(event_changes.deleted, "deletion"),
         )
 
-    synced = store.synced()
     completions = _recurring_completions(todoist, task_changes.tasks, synced, now)
     sync_items = _join(
         config,
@@ -256,6 +264,42 @@ def observe(
             timezone=task_changes.timezone,
         ),
     )
+
+
+def _with_vanished_tasks(
+    todoist: TodoistPort,
+    changes: TaskChanges,
+    synced: dict[str, Synced],
+    *,
+    full_read: bool,
+    cutoff: datetime,
+) -> TaskChanges:
+    """`changes` with a tombstone for each mapped task that is gone without
+    one: a full read lists no tombstones, and deleting a project reports
+    none for its tasks. Todoist confirms each task gone, since a task in an
+    archived project is left out of a full read as well. A task completed
+    before the history window is left out by design, and never checked:
+    its event is no longer synced."""
+    listed = {task.id for task in changes.tasks}
+    candidates = [
+        task_id
+        for task_id, stored in synced.items()
+        if task_id not in listed
+        and (full_read or stored.task.project_id in changes.removed_projects)
+        and not (
+            stored.task.checked
+            and stored.task.completed_at is not None
+            and stored.task.completed_at < cutoff
+        )
+    ]
+    if not candidates:
+        return changes
+    gone = todoist.missing_tasks(candidates)
+    log.debug("Todoist: %s gone without a tombstone", count(gone, "task"))
+    tombstones = [
+        Task(id=task_id, content="", is_deleted=True) for task_id in candidates if task_id in gone
+    ]
+    return replace(changes, tasks=[*changes.tasks, *tombstones])
 
 
 def _check_identity(todoist: TodoistPort, calendar: CalendarPort, store: StateStore) -> Identity:

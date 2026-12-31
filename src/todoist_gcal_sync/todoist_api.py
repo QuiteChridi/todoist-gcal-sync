@@ -47,7 +47,7 @@ class TodoistAdapter:
         return str(self._user_resource()["id"])
 
     def fetch_changes(self, sync_token: str | None) -> TaskChanges:
-        body = self._sync(sync_token or "*", ["items", "user"])
+        body = self._sync(sync_token or "*", ["items", "user", "projects"])
         if "user" in body:
             # Not probed whether Todoist leaves it out when the account
             # didn't change since the token; then the last one still holds.
@@ -56,6 +56,9 @@ class TodoistAdapter:
         return TaskChanges(
             tasks=[_task(item, zone) for item in body["items"]],
             sync_token=body["sync_token"],
+            removed_projects=frozenset(
+                p["id"] for p in body.get("projects", []) if p["is_deleted"] or p["is_archived"]
+            ),
             timezone=str(zone),
         )
 
@@ -102,6 +105,17 @@ class TodoistAdapter:
             for p in body["projects"]
             if not p["is_deleted"]
         ]
+
+    def missing_tasks(self, task_ids: list[str]) -> frozenset[str]:
+        missing: set[str] = set()
+        for task_id in task_ids:
+            url = f"{API}/tasks/{quote(task_id, safe='')}"
+            response = self._transport.request("GET", url)
+            if response.status == 404:
+                missing.add(task_id)
+            elif response.status != 200:
+                raise ApiError("GET", url, response)
+        return frozenset(missing)
 
     def task_titles(self, task_ids: list[str]) -> dict[str, str]:
         titles: dict[str, str] = {}

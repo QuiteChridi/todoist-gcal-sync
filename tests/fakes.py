@@ -18,6 +18,14 @@ The Todoist fake copies these behaviors of the real API, measured with
   rule. A new date sent without it, even with `is_recurring: true`, makes
   the task a one-off.
 
+- Deleting a project deletes its tasks without a tombstone for any of
+  them; incremental sync reports only the deleted project. Archiving a
+  project reports only the archived project too, and a full read leaves
+  its tasks out, though they are still there. Deleting a parent task does
+  report a tombstone for each subtask.
+- A single-task read answers 404 for a deleted task, also one deleted
+  with its project, and 200 for a completed task or one in an archived
+  project.
 - A write to a deleted task (`item_update`, `item_close`,
   `item_uncomplete`) is rejected with `ITEM_NOT_FOUND`. Undating one
   counts as done, as `remove_due_date` promises.
@@ -69,6 +77,11 @@ class FakeTodoist:
         self._repeat_days: dict[str, int] = {}
         self._created = 0
         self._completions: list[RecurringCompletion] = []
+        self._removed_projects: dict[str, int] = {}
+        """Deleted or archived projects, by the version that removed them."""
+        self._archived: set[str] = set()
+        self.missing_task_checks: list[list[str]] = []
+        """The task ids of each `missing_tasks` call."""
         self.activity_log_lags = False
         """Whether the activity log leaves out completions, as if it lagged."""
 
@@ -79,6 +92,26 @@ class FakeTodoist:
 
     def rename_project(self, id: str, name: str) -> None:
         self._projects[id] = replace(self._projects[id], name=name)
+
+    def delete_project(self, id: str) -> None:
+        """Delete a project and its tasks. Like the real API, incremental
+        sync reports the project alone: no tombstone for its tasks."""
+        for task in list(self._tasks.values()):
+            if task.project_id == id:
+                self._tasks[task.id] = Task(id=task.id, content="", is_deleted=True)
+        del self._projects[id]
+        self._remove_project(id)
+
+    def archive_project(self, id: str) -> None:
+        """Archive a project. Like the real API, incremental sync reports the
+        project alone, and a full read leaves its tasks out."""
+        del self._projects[id]
+        self._archived.add(id)
+        self._remove_project(id)
+
+    def _remove_project(self, id: str) -> None:
+        self._version += 1
+        self._removed_projects[id] = self._version
 
     def add_task(
         self,
@@ -162,12 +195,17 @@ class FakeTodoist:
         changed = [t for t in self._tasks.values() if self._changed_at[t.id] > since]
         if sync_token is None:
             # Like the real API, a full read lists open tasks only, and no
-            # deleted ones.
-            changed = [t for t in changed if not t.checked and not t.is_deleted]
+            # deleted ones or ones in archived projects.
+            changed = [
+                t
+                for t in changed
+                if not t.checked and not t.is_deleted and t.project_id not in self._archived
+            ]
         return TaskChanges(
             tasks=[self._read(t) for t in changed],
             sync_token=str(self._version),
             timezone=self.timezone,
+            removed_projects=frozenset(p for p, v in self._removed_projects.items() if v > since),
         )
 
     def completed_tasks(self, since: datetime, until: datetime) -> list[Task]:
@@ -184,6 +222,12 @@ class FakeTodoist:
 
     def projects(self) -> list[Project]:
         return list(self._projects.values())
+
+    def missing_tasks(self, task_ids: list[str]) -> frozenset[str]:
+        self.missing_task_checks.append(task_ids)
+        return frozenset(
+            id for id in task_ids if id not in self._tasks or self._tasks[id].is_deleted
+        )
 
     def task_titles(self, task_ids: list[str]) -> dict[str, str]:
         tasks = {t.id: t for t in self.tasks()}
