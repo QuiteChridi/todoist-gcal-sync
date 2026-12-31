@@ -4,7 +4,7 @@ import json
 import uuid
 from dataclasses import replace
 from datetime import UTC, date, datetime
-from typing import Any, Self
+from typing import Any, Self, cast
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -21,6 +21,9 @@ class CommandRejected(Exception):
 
     def __init__(self, command_type: str, status: Any) -> None:
         super().__init__(f"{command_type} was rejected: {status!r}")
+        self.error_tag: str | None = (
+            cast(dict[str, Any], status).get("error_tag") if isinstance(status, dict) else None
+        )
 
 
 class TodoistAdapter:
@@ -44,7 +47,7 @@ class TodoistAdapter:
         return str(self._user_resource()["id"])
 
     def fetch_changes(self, sync_token: str | None) -> TaskChanges:
-        body = self._sync(sync_token or "*", ["items", "user"])
+        body = self._sync(sync_token or "*", ["items", "user", "projects"])
         if "user" in body:
             # Not probed whether Todoist leaves it out when the account
             # didn't change since the token; then the last one still holds.
@@ -53,6 +56,9 @@ class TodoistAdapter:
         return TaskChanges(
             tasks=[_task(item, zone) for item in body["items"]],
             sync_token=body["sync_token"],
+            removed_projects=frozenset(
+                p["id"] for p in body.get("projects", []) if p["is_deleted"] or p["is_archived"]
+            ),
             timezone=str(zone),
         )
 
@@ -99,6 +105,17 @@ class TodoistAdapter:
             for p in body["projects"]
             if not p["is_deleted"]
         ]
+
+    def missing_tasks(self, task_ids: list[str]) -> frozenset[str]:
+        missing: set[str] = set()
+        for task_id in task_ids:
+            url = f"{API}/tasks/{quote(task_id, safe='')}"
+            response = self._transport.request("GET", url)
+            if response.status == 404:
+                missing.add(task_id)
+            elif response.status != 200:
+                raise ApiError("GET", url, response)
+        return frozenset(missing)
 
     def task_titles(self, task_ids: list[str]) -> dict[str, str]:
         titles: dict[str, str] = {}
@@ -150,7 +167,11 @@ class TodoistAdapter:
         return due
 
     def remove_due_date(self, task_id: str) -> None:
-        self._commands([{"type": "item_update", "args": {"id": task_id, "due": None}}])
+        try:
+            self._commands([{"type": "item_update", "args": {"id": task_id, "due": None}}])
+        except CommandRejected as e:
+            if e.error_tag != "ITEM_NOT_FOUND":
+                raise
 
     def close_task(self, task_id: str) -> Task:
         self._commands([{"type": "item_close", "args": {"id": task_id}}])

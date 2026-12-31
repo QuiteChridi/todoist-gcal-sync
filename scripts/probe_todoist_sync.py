@@ -1,13 +1,16 @@
-"""Record what Todoist reports after completing, deleting and undating tasks.
+"""Record what Todoist reports after completing, deleting and undating tasks,
+and what it reports for tasks that are gone or out of sight: a single-task
+read of a deleted, completed or archived task, an undate of a deleted task,
+and the subtask and project tasks that a delete removes with them.
 
 Run against a real account:
 
     uv run python scripts/probe_todoist_sync.py [--env .env]
 
 `TODOIST_API_TOKEN` comes from the environment, or else from the `--env` file.
-In a throwaway project, each task in `PROBES` gets one action, and what Todoist
+In throwaway projects, each task in `PROBES` gets one action, and what Todoist
 reports is written to `tests/fixtures/todoist/`, sanitized to the probe tasks
-and placeholder ids and tokens. The findings are printed, and the project is
+and placeholder ids and tokens. The findings are printed, and the projects are
 deleted.
 """
 
@@ -88,9 +91,11 @@ class Todoist:
         except urllib.error.HTTPError as e:
             sys.exit(f"{method} {path} failed: {e.code} {e.read().decode()[:500]}")
 
-    def sync(self, sync_token: str) -> Any:
+    def sync(self, sync_token: str, resource_types: tuple[str, ...] = ("items",)) -> Any:
         return self._request(
-            "POST", "/sync", {"sync_token": sync_token, "resource_types": '["items"]'}
+            "POST",
+            "/sync",
+            {"sync_token": sync_token, "resource_types": json.dumps(list(resource_types))},
         )
 
     def commands(self, commands: list[dict[str, Any]]) -> Any:
@@ -103,6 +108,28 @@ class Todoist:
                 raise RuntimeError(f"command {c['type']} failed: {status}")
         return result
 
+    def get_task(self, task_id: str) -> tuple[int, Any]:
+        """The status and body of a single-task read, without exiting on an
+        error status: the error is the finding."""
+        req = urllib.request.Request(f"{API}/tasks/{urllib.parse.quote(task_id, safe='')}")
+        req.add_header("Authorization", f"Bearer {self.token}")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.status, json.load(resp)
+        except urllib.error.HTTPError as e:
+            text = e.read().decode()
+            try:
+                return e.code, json.loads(text)
+            except json.JSONDecodeError:
+                return e.code, text
+
+    def command_status(self, command: dict[str, Any]) -> Any:
+        """The sync status of one command, without raising when it is
+        rejected: the rejection is the finding."""
+        command = {**command, "uuid": "command-1"}
+        result = self._request("POST", "/sync", {"commands": json.dumps([command])})
+        return {"sync_status": result["sync_status"]}
+
     def completed(self, since: datetime, until: datetime) -> Any:
         return self._request(
             "GET",
@@ -112,6 +139,22 @@ class Todoist:
 
     def activities(self) -> Any:
         return self._request("GET", "/activities", {"object_type": "item", "limit": "100"})
+
+
+EXTRA_PROJECTS = {
+    "archived": "gcal-sync probe (archived)",
+    "doomed": "gcal-sync probe (deleted)",
+}
+"""Projects beside the main one: one gets archived, one deleted with its task."""
+
+GONE_PROBES = {
+    "parent": {"content": "probe: parent, delete me", "due": {"string": "tomorrow"}},
+    "child": {"content": "probe: subtask of a deleted parent", "due": {"string": "tomorrow"}},
+    "archived": {"content": "probe: in an archived project", "due": {"string": "tomorrow"}},
+    "doomed": {"content": "probe: in a deleted project", "due": {"string": "tomorrow"}},
+}
+"""Tasks that are gone or out of sight without being deleted themselves:
+the key names the project, or the parent, they hang off."""
 
 
 def iso(t: datetime) -> str:
@@ -182,9 +225,25 @@ def main() -> None:
                 "args": {**args, "project_id": "probe-project"},
             }
         )
+    for name, project_name in EXTRA_PROJECTS.items():
+        commands.append(
+            {
+                "type": "project_add",
+                "temp_id": f"probe-project-{name}",
+                "args": {"name": project_name},
+            }
+        )
+    gone_projects = {"parent": "probe-project", "archived": "probe-project-archived"}
+    gone_projects |= {"doomed": "probe-project-doomed"}
+    for name, args in GONE_PROBES.items():
+        where: dict[str, Any] = (
+            {"parent_id": "task-parent"} if name == "child" else {"project_id": gone_projects[name]}
+        )
+        commands.append({"type": "item_add", "temp_id": f"task-{name}", "args": {**args, **where}})
     mapping = api.commands(commands)["temp_id_mapping"]
     project_id = mapping["probe-project"]
-    task_ids = {name: mapping[f"task-{name}"] for name in PROBES}
+    extra_project_ids = {name: mapping[f"probe-project-{name}"] for name in EXTRA_PROJECTS}
+    task_ids = {name: mapping[f"task-{name}"] for name in [*PROBES, *GONE_PROBES]}
     probe_ids = set(task_ids.values())
 
     try:
@@ -211,6 +270,36 @@ def main() -> None:
             r = api.sync(token)
             raw[fixture], token = r, r["sync_token"]
 
+        # Tasks removed along with what they hang off.
+        removals: list[tuple[str, dict[str, Any]]] = [
+            (
+                "sync_06_after_parent_delete",
+                {"type": "item_delete", "args": {"id": task_ids["parent"]}},
+            ),
+            (
+                "sync_07_after_project_delete",
+                {"type": "project_delete", "args": {"id": extra_project_ids["doomed"]}},
+            ),
+            (
+                "sync_08_after_project_archive",
+                {"type": "project_archive", "args": {"id": extra_project_ids["archived"]}},
+            ),
+        ]
+        for fixture, command in removals:
+            api.commands([command])
+            r = api.sync(token, ("items", "projects"))
+            raw[fixture], token = r, r["sync_token"]
+        raw["sync_full_after_archive"] = api.sync("*")
+
+        # Single-task reads of tasks that are deleted, completed or archived.
+        for name in ["delete", "complete", "child", "doomed", "archived"]:
+            status, body = api.get_task(task_ids[name])
+            raw[f"get_task_{name}"] = {"status": status, "body": body}
+
+        raw["command_undate_deleted"] = api.command_status(
+            {"type": "item_update", "args": {"id": task_ids["delete"], "due": None}}
+        )
+
         # Completion history and activity can lag a little behind /sync.
         for _ in range(10):
             raw["completed_by_completion_date"] = api.completed(
@@ -218,22 +307,40 @@ def main() -> None:
             )
             raw["activities"] = api.activities()
             seen = {a.get("object_id") for a in raw["activities"].get("results", [])}
-            if probe_ids <= seen:
+            listed = {x.get("id") for x in raw["completed_by_completion_date"].get("items", [])}
+            if {task_ids[name] for name in PROBES} <= seen and task_ids["complete"] in listed:
                 break
             time.sleep(3)
+        else:
+            print(
+                "WARNING: the activity log or the completed tasks still lag; their fixtures"
+                " may be incomplete",
+                file=sys.stderr,
+            )
     finally:
-        try:
-            api.commands([{"type": "project_delete", "args": {"id": project_id}}])
-        except Exception as e:  # noqa: BLE001 - report and keep the findings
-            print(f"WARNING: could not delete probe project {project_id}: {e}", file=sys.stderr)
+        cleanup = [
+            {"type": "project_unarchive", "args": {"id": extra_project_ids["archived"]}},
+            {"type": "project_delete", "args": {"id": extra_project_ids["archived"]}},
+            {"type": "project_delete", "args": {"id": project_id}},
+        ]
+        for command in cleanup:
+            try:
+                api.commands([command])
+            except Exception as e:  # noqa: BLE001 - report and keep the findings
+                print(f"WARNING: cleanup {command} failed: {e}", file=sys.stderr)
 
     ids = {project_id: "project-probe"} | {v: f"task-{k}" for k, v in task_ids.items()}
+    ids |= {v: f"project-probe-{k}" for k, v in extra_project_ids.items()}
     sanitize = Sanitizer(ids)
     FIXTURES.mkdir(parents=True, exist_ok=True)
     clean: dict[str, Any] = {}
     for name, payload in raw.items():
-        key = "results" if name == "activities" else "items"
-        payload = keep_probe_items(payload, probe_ids, key)
+        if name.startswith(("sync_", "completed_", "activities")):
+            key = "results" if name == "activities" else "items"
+            payload = keep_probe_items(payload, probe_ids, key)
+            if "projects" in payload:
+                project_ids = {project_id, *extra_project_ids.values()}
+                payload = keep_probe_items(payload, project_ids, "projects")
         if name.startswith("sync_"):
             payload["temp_id_mapping"] = {}
         clean[name] = sanitize(payload)
@@ -264,6 +371,31 @@ def print_summary(clean: dict[str, Any]) -> None:
     print(item_line("sync_03_after_delete", "delete"))
     print(item_line("sync_04_after_remove_date", "undate"))
     print(item_line("sync_05_after_recurring_complete", "recurring"))
+    print(item_line("sync_06_after_parent_delete", "parent"))
+    print(item_line("sync_06_after_parent_delete", "child"))
+    print(item_line("sync_07_after_project_delete", "doomed"))
+    print(item_line("sync_08_after_project_archive", "archived"))
+    for fixture in ["sync_07_after_project_delete", "sync_08_after_project_archive"]:
+        projects = [
+            f"{x['id']}: is_deleted={x.get('is_deleted')}, is_archived={x.get('is_archived')}"
+            for x in clean[fixture].get("projects", [])
+        ]
+        print(f"- `{fixture}` projects: {projects or 'none reported'}")
+    print("\n### Full /sync after the archive")
+    for task in ["archived", "complete", "delete"]:
+        print(item_line("sync_full_after_archive", task))
+    print("\n### GET /tasks/{id}")
+    for task in ["delete", "complete", "child", "doomed", "archived"]:
+        got = clean[f"get_task_{task}"]
+        body = got["body"]
+        detail = (
+            f"checked={body.get('checked')}, is_deleted={body.get('is_deleted')}"
+            if isinstance(body, dict) and "id" in body
+            else f"body={json.dumps(body)[:200]}"
+        )
+        print(f"- task-{task}: {got['status']}; {detail}")
+    print("\n### item_update due=None on a deleted task")
+    print(f"- {json.dumps(clean['command_undate_deleted']['sync_status'])}")
     print("\n### /tasks/completed/by_completion_date")
     for task in PROBES:
         found = find(clean["completed_by_completion_date"]["items"], f"task-{task}")

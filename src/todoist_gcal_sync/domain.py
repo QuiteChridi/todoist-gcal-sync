@@ -111,6 +111,9 @@ class TaskChanges:
     timezone: str
     """The account's time zone as of this read, an IANA name: floating
     times in `tasks` are read in it."""
+    removed_projects: frozenset[str] = frozenset()
+    """Projects deleted or archived since the token. Todoist reports no
+    change for their tasks."""
 
 
 @dataclass(frozen=True)

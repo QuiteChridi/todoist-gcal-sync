@@ -25,7 +25,7 @@ def test_incremental_sync_sends_the_token_and_returns_the_next_one() -> None:
     assert request.url == "https://api.todoist.com/api/v1/sync"
     assert request.data is not None
     assert request.data["sync_token"] == "sync-token-1"
-    assert json.loads(request.data["resource_types"]) == ["items", "user"]
+    assert json.loads(request.data["resource_types"]) == ["items", "user", "projects"]
     assert changes.sync_token == "sync-token-2"
     assert [t.id for t in changes.tasks] == ["task-complete"]
 
@@ -171,7 +171,7 @@ def test_account_time_zone_comes_from_the_same_sync_as_the_tasks() -> None:
 
     [request] = transport.requests
     assert request.data is not None
-    assert json.loads(request.data["resource_types"]) == ["items", "user"]
+    assert json.loads(request.data["resource_types"]) == ["items", "user", "projects"]
     assert changes.timezone == "Asia/Tokyo"
     [task] = changes.tasks
     assert task.due_datetime == datetime(2026, 10, 18, 9, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
@@ -299,10 +299,22 @@ def test_remove_due_date_sends_an_item_update_clearing_the_due_date() -> None:
 
 def test_rejected_command_raises() -> None:
     transport = FakeTransport()
-    transport.answer(sync_status({"error": "Item not found", "error_code": 22, "http_code": 404}))
+    transport.answer(
+        sync_status({"error": "Invalid argument value", "error_tag": "INVALID_ARGUMENT_VALUE"})
+    )
 
-    with pytest.raises(CommandRejected, match="Item not found"):
+    with pytest.raises(CommandRejected, match="Invalid argument value"):
         TodoistAdapter(transport, timezone="UTC").remove_due_date("t1")
+
+
+def test_removing_the_due_date_of_a_deleted_task_counts_as_done() -> None:
+    [rejection] = fixture("todoist/command_undate_deleted.json")["sync_status"].values()
+    transport = FakeTransport()
+    transport.answer(sync_status(rejection))
+
+    TodoistAdapter(transport, timezone="UTC").remove_due_date("t1")
+
+    assert len(transport.requests) == 1
 
 
 def test_description_project_labels_and_parent_are_translated() -> None:
@@ -670,3 +682,41 @@ def _first_command(transport: FakeTransport) -> dict[str, Any]:
     assert request.data is not None
     [command] = json.loads(request.data["commands"])
     return {k: v for k, v in command.items() if k != "uuid"}
+
+
+def test_deleted_and_archived_projects_are_reported_as_removed() -> None:
+    for name, project in [
+        ("sync_07_after_project_delete", "project-probe-doomed"),
+        ("sync_08_after_project_archive", "project-probe-archived"),
+    ]:
+        adapter = TodoistAdapter(answering(f"todoist/{name}.json"), timezone="UTC")
+
+        changes = adapter.fetch_changes("sync-token-6")
+
+        assert changes.tasks == []
+        assert changes.removed_projects == {project}
+
+
+def test_missing_tasks_are_those_todoist_answers_404_for() -> None:
+    transport = FakeTransport()
+    for name in ["delete", "doomed", "complete", "archived"]:
+        recorded = fixture(f"todoist/get_task_{name}.json")
+        transport.respond(recorded["body"], status=recorded["status"])
+
+    missing = TodoistAdapter(transport, timezone="UTC").missing_tasks(
+        ["task-delete", "task-doomed", "task-complete", "task-archived"]
+    )
+
+    assert missing == {"task-delete", "task-doomed"}
+    assert [r.url for r in transport.requests] == [
+        f"https://api.todoist.com/api/v1/tasks/task-{name}"
+        for name in ["delete", "doomed", "complete", "archived"]
+    ]
+
+
+def test_missing_tasks_raises_on_any_other_status() -> None:
+    transport = FakeTransport()
+    transport.respond({"error": "Service unavailable"}, status=503)
+
+    with pytest.raises(ApiError, match="503"):
+        TodoistAdapter(transport, timezone="UTC").missing_tasks(["t1"])

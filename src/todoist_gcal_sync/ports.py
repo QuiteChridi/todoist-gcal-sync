@@ -38,6 +38,12 @@ class TodoistPort(Protocol):
         """Every project."""
         ...
 
+    def missing_tasks(self, task_ids: list[str]) -> frozenset[str]:
+        """The given tasks that are gone: deleted, also along with their
+        project. A completed task, or one in an archived project, is not
+        gone."""
+        ...
+
     def task_titles(self, task_ids: list[str]) -> dict[str, str]:
         """The titles of the given open tasks, by id; tasks that are gone
         are left out."""
@@ -56,7 +62,8 @@ class TodoistPort(Protocol):
         ...
 
     def remove_due_date(self, task_id: str) -> None:
-        """Make the task undated; the task itself is kept."""
+        """Make the task undated; the task itself is kept. A task that is
+        already gone counts as undated."""
         ...
 
     def close_task(self, task_id: str) -> Task:

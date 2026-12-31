@@ -1,5 +1,6 @@
 import logging
 import sqlite3
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -511,6 +512,104 @@ def test_task_whose_event_was_deleted_gets_a_new_event_when_dated_again(world: W
     [new_event] = world.calendar.events()
     assert new_event.todoist_id == "t1"
     assert new_event.start == datetime(2026, 10, 20, 9, 0, tzinfo=UTC)
+
+
+def test_deleting_the_event_of_a_task_already_gone_from_todoist_forgets_the_task(
+    world: World,
+) -> None:
+    world.todoist.add_task(
+        "t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC)
+    )
+    world.cycle()
+    [event] = world.calendar.events()
+    world.todoist.delete_task("t1")
+    # As left by an earlier version whose full read skipped past the tombstone.
+    world.store.set_sync_tokens(
+        todoist=world.todoist.fetch_changes(None).sync_token,
+        calendar=world.store.sync_token("calendar") or "",
+        rules_fingerprint=world.store.rules_fingerprint() or "",
+        timezone=world.store.timezone() or "",
+    )
+    world.calendar.user_deletes_event(event.id or "")
+
+    world.cycle()
+
+    assert world.todoist.tasks() == []
+    assert world.calendar.events() == []
+    assert world.store.synced() == {}
+    _assert_quiet_afterwards(world)
+
+
+def _change_rules(world: World) -> None:
+    world.config = replace(world.config, completed_prefix="Done: ")
+
+
+def _change_timezone(world: World) -> None:
+    world.todoist.timezone = "Europe/Vienna"
+
+
+@pytest.mark.parametrize("full_read", [_change_rules, _change_timezone])
+def test_task_deleted_before_a_full_read_loses_its_event(
+    world: World, full_read: Callable[[World], None]
+) -> None:
+    world.todoist.add_task(
+        "t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC)
+    )
+    world.todoist.add_task("t2", "Call Anna", due_date=date(2026, 10, 18))
+    world.cycle()
+    world.todoist.delete_task("t1")
+    full_read(world)
+
+    world.cycle()
+
+    assert [e.todoist_id for e in world.calendar.events()] == ["t2"]
+    assert list(world.store.synced()) == ["t2"]
+    _assert_quiet_afterwards(world)
+
+
+def test_deleting_a_project_deletes_the_events_of_its_tasks(world: World) -> None:
+    world.todoist.add_project("p1", "Errands")
+    world.todoist.add_task("t1", "Buy milk", due_date=date(2026, 10, 18), project_id="p1")
+    world.todoist.add_task("t2", "Call Anna", due_date=date(2026, 10, 18))
+    world.cycle()
+
+    world.todoist.delete_project("p1")
+    world.cycle()
+
+    assert [e.todoist_id for e in world.calendar.events()] == ["t2"]
+    assert list(world.store.synced()) == ["t2"]
+    _assert_quiet_afterwards(world)
+
+
+def test_archiving_a_project_keeps_the_events_of_its_tasks(world: World) -> None:
+    world.todoist.add_project("p1", "Errands")
+    world.todoist.add_task("t1", "Buy milk", due_date=date(2026, 10, 18), project_id="p1")
+    world.cycle()
+    events = world.calendar.events()
+
+    world.todoist.archive_project("p1")
+    world.cycle()
+    _change_timezone(world)
+    world.cycle()
+
+    assert world.calendar.events() == events
+    assert list(world.store.synced()) == ["t1"]
+    assert world.todoist.missing_task_checks == [["t1"], ["t1"]]
+
+
+def test_a_full_read_checks_no_task_completed_before_the_history_window(world: World) -> None:
+    world.todoist.add_task("t1", "Old chore", due_date=date(2026, 10, 18))
+    world.todoist.add_task("t2", "Recent chore", due_date=date(2026, 10, 18))
+    world.cycle()
+    world.todoist.complete_task("t1")
+    world.cycle()
+    world.now = world.todoist.now = NOW + timedelta(days=40)
+    world.todoist.delete_task("t2")
+
+    _change_timezone(world)
+    world.cycle()
+
+    assert world.todoist.missing_task_checks == [["t2"]]
 
 
 LATER = datetime(2026, 10, 17, 8, 5, tzinfo=UTC)

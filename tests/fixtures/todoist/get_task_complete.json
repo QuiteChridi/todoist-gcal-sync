@@ -1,0 +1,40 @@
+{
+  "status": 200,
+  "body": {
+    "user_id": "user-1",
+    "id": "task-complete",
+    "project_id": "project-probe",
+    "section_id": null,
+    "parent_id": null,
+    "added_by_uid": "user-1",
+    "assigned_by_uid": null,
+    "responsible_uid": null,
+    "labels": [],
+    "deadline": null,
+    "duration": null,
+    "is_collapsed": false,
+    "checked": true,
+    "is_deleted": false,
+    "added_at": "2026-12-31T18:35:51.208624Z",
+    "completed_at": "2026-12-31T18:35:53.187900Z",
+    "completed_by_uid": "user-1",
+    "updated_at": "2026-12-31T18:35:53.196051Z",
+    "due": {
+      "date": "2027-01-01",
+      "timezone": null,
+      "string": "tomorrow",
+      "lang": "en",
+      "is_recurring": false
+    },
+    "priority": 1,
+    "child_order": 1,
+    "order_key": "a2riMuJ",
+    "content": "probe: complete me",
+    "description": "",
+    "note_count": 0,
+    "day_order": -1,
+    "completed_count": 1,
+    "postponed_count": 0,
+    "attribution": {}
+  }
+}

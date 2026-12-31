@@ -1,0 +1,11 @@
+{
+  "sync_status": {
+    "command-1": {
+      "error": "Item not found",
+      "error_code": 22,
+      "error_extra": {},
+      "error_tag": "ITEM_NOT_FOUND",
+      "http_code": 400
+    }
+  }
+}

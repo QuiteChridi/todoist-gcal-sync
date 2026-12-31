@@ -1,0 +1,13 @@
+{
+  "status": 404,
+  "body": {
+    "error": "Task not found",
+    "error_code": 478,
+    "error_extra": {
+      "event_id": "830acb6be1474cce8e9246483e0848a3",
+      "retry_after": 4
+    },
+    "error_tag": "NOT_FOUND",
+    "http_code": 404
+  }
+}
