@@ -1,0 +1,37 @@
+{
+  "full_sync": false,
+  "items": [],
+  "projects": [
+    {
+      "access": null,
+      "can_assign_tasks": false,
+      "can_comment": false,
+      "child_order": 0,
+      "color": "charcoal",
+      "created_at": null,
+      "creator_uid": null,
+      "default_order": 0,
+      "default_order_key": null,
+      "description": "",
+      "icon": null,
+      "id": "project-probe-doomed",
+      "is_archived": false,
+      "is_collapsed": false,
+      "is_deleted": true,
+      "is_favorite": false,
+      "is_frozen": false,
+      "is_shared": false,
+      "name": "",
+      "order_key": null,
+      "parent_id": null,
+      "public_access": false,
+      "public_key": "",
+      "role": null,
+      "updated_at": null,
+      "view_style": "list"
+    }
+  ],
+  "sync_status": {},
+  "sync_token": "sync-token-7",
+  "temp_id_mapping": {}
+}

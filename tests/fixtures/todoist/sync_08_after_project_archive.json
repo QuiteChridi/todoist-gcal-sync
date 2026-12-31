@@ -1,0 +1,40 @@
+{
+  "full_sync": false,
+  "items": [],
+  "projects": [
+    {
+      "access": {
+        "configuration": {},
+        "visibility": "restricted"
+      },
+      "can_assign_tasks": false,
+      "can_comment": true,
+      "child_order": 0,
+      "color": "charcoal",
+      "created_at": "2026-12-31T18:35:51.732418Z",
+      "creator_uid": "41544663",
+      "default_order": 0,
+      "default_order_key": null,
+      "description": "",
+      "icon": null,
+      "id": "project-probe-archived",
+      "is_archived": true,
+      "is_collapsed": false,
+      "is_deleted": false,
+      "is_favorite": false,
+      "is_frozen": false,
+      "is_shared": false,
+      "name": "gcal-sync probe (archived)",
+      "order_key": null,
+      "parent_id": null,
+      "public_access": false,
+      "public_key": "c0abead5-9303-4e5e-b98a-3336064223f6",
+      "role": "CREATOR",
+      "updated_at": "2026-12-31T18:35:57.367874Z",
+      "view_style": "list"
+    }
+  ],
+  "sync_status": {},
+  "sync_token": "sync-token-8",
+  "temp_id_mapping": {}
+}
