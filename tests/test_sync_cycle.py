@@ -513,6 +513,32 @@ def test_task_whose_event_was_deleted_gets_a_new_event_when_dated_again(world: W
     assert new_event.start == datetime(2026, 10, 20, 9, 0, tzinfo=UTC)
 
 
+def test_deleting_the_event_of_a_task_already_gone_from_todoist_forgets_the_task(
+    world: World,
+) -> None:
+    world.todoist.add_task(
+        "t1", "Write report", due_datetime=datetime(2026, 10, 18, 9, 0, tzinfo=UTC)
+    )
+    world.cycle()
+    [event] = world.calendar.events()
+    world.todoist.delete_task("t1")
+    # As left by an earlier version whose full read skipped past the tombstone.
+    world.store.set_sync_tokens(
+        todoist=world.todoist.fetch_changes(None).sync_token,
+        calendar=world.store.sync_token("calendar") or "",
+        rules_fingerprint=world.store.rules_fingerprint() or "",
+        timezone=world.store.timezone() or "",
+    )
+    world.calendar.user_deletes_event(event.id or "")
+
+    world.cycle()
+
+    assert world.todoist.tasks() == []
+    assert world.calendar.events() == []
+    assert world.store.synced() == {}
+    _assert_quiet_afterwards(world)
+
+
 LATER = datetime(2026, 10, 17, 8, 5, tzinfo=UTC)
 LATER_STILL = datetime(2026, 10, 17, 8, 10, tzinfo=UTC)
 

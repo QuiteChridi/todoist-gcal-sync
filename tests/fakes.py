@@ -19,7 +19,8 @@ The Todoist fake copies these behaviors of the real API, measured with
   the task a one-off.
 
 - A write to a deleted task (`item_update`, `item_close`,
-  `item_uncomplete`) is rejected with `ITEM_NOT_FOUND`.
+  `item_uncomplete`) is rejected with `ITEM_NOT_FOUND`. Undating one
+  counts as done, as `remove_due_date` promises.
 
 Not probed, but documented by Todoist: a full sync lists active tasks only,
 so deleted tasks show up as tombstones in incremental sync alone.
@@ -221,7 +222,9 @@ class FakeTodoist:
         self.update_task(before.id, **changes)
 
     def remove_due_date(self, task_id: str) -> None:
-        self._live(task_id)
+        task = self._tasks.get(task_id)
+        if task is None or task.is_deleted:
+            return  # Gone counts as undated, as the port says.
         self.update_task(task_id, due_datetime=None, due_date=None)
 
     def close_task(self, task_id: str) -> Task:

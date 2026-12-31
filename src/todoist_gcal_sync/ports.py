@@ -56,7 +56,8 @@ class TodoistPort(Protocol):
         ...
 
     def remove_due_date(self, task_id: str) -> None:
-        """Make the task undated; the task itself is kept."""
+        """Make the task undated; the task itself is kept. A task that is
+        already gone counts as undated."""
         ...
 
     def close_task(self, task_id: str) -> Task:

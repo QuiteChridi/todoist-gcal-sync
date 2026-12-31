@@ -299,10 +299,22 @@ def test_remove_due_date_sends_an_item_update_clearing_the_due_date() -> None:
 
 def test_rejected_command_raises() -> None:
     transport = FakeTransport()
-    transport.answer(sync_status({"error": "Item not found", "error_code": 22, "http_code": 404}))
+    transport.answer(
+        sync_status({"error": "Invalid argument value", "error_tag": "INVALID_ARGUMENT_VALUE"})
+    )
 
-    with pytest.raises(CommandRejected, match="Item not found"):
+    with pytest.raises(CommandRejected, match="Invalid argument value"):
         TodoistAdapter(transport, timezone="UTC").remove_due_date("t1")
+
+
+def test_removing_the_due_date_of_a_deleted_task_counts_as_done() -> None:
+    [rejection] = fixture("todoist/command_undate_deleted.json")["sync_status"].values()
+    transport = FakeTransport()
+    transport.answer(sync_status(rejection))
+
+    TodoistAdapter(transport, timezone="UTC").remove_due_date("t1")
+
+    assert len(transport.requests) == 1
 
 
 def test_description_project_labels_and_parent_are_translated() -> None:

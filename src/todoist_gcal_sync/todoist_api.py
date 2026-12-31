@@ -4,7 +4,7 @@ import json
 import uuid
 from dataclasses import replace
 from datetime import UTC, date, datetime
-from typing import Any, Self
+from typing import Any, Self, cast
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -21,6 +21,9 @@ class CommandRejected(Exception):
 
     def __init__(self, command_type: str, status: Any) -> None:
         super().__init__(f"{command_type} was rejected: {status!r}")
+        self.error_tag: str | None = (
+            cast(dict[str, Any], status).get("error_tag") if isinstance(status, dict) else None
+        )
 
 
 class TodoistAdapter:
@@ -150,7 +153,11 @@ class TodoistAdapter:
         return due
 
     def remove_due_date(self, task_id: str) -> None:
-        self._commands([{"type": "item_update", "args": {"id": task_id, "due": None}}])
+        try:
+            self._commands([{"type": "item_update", "args": {"id": task_id, "due": None}}])
+        except CommandRejected as e:
+            if e.error_tag != "ITEM_NOT_FOUND":
+                raise
 
     def close_task(self, task_id: str) -> Task:
         self._commands([{"type": "item_close", "args": {"id": task_id}}])
