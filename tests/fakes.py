@@ -18,6 +18,9 @@ The Todoist fake copies these behaviors of the real API, measured with
   rule. A new date sent without it, even with `is_recurring: true`, makes
   the task a one-off.
 
+- A write to a deleted task (`item_update`, `item_close`,
+  `item_uncomplete`) is rejected with `ITEM_NOT_FOUND`.
+
 Not probed, but documented by Todoist: a full sync lists active tasks only,
 so deleted tasks show up as tombstones in incremental sync alone.
 
@@ -45,6 +48,10 @@ from todoist_gcal_sync.domain import (
 )
 
 INBOX = "inbox"
+
+
+class TaskNotFound(Exception):
+    """Todoist rejected a write to a task that is gone."""
 
 
 class FakeTodoist:
@@ -133,6 +140,7 @@ class FakeTodoist:
         return self.update_task(id, checked=True, completed_at=self.now)
 
     def reopen_task(self, task_id: str) -> None:
+        self._live(task_id)
         self.update_task(task_id, checked=False, completed_at=None)
 
     def delete_task(self, id: str) -> None:
@@ -192,7 +200,7 @@ class FakeTodoist:
         )
 
     def edit_task(self, before: Task, after: Task) -> None:
-        current = self._tasks[before.id]
+        current = self._live(before.id)
         due = after.due_datetime
         if (
             due is not None
@@ -213,10 +221,20 @@ class FakeTodoist:
         self.update_task(before.id, **changes)
 
     def remove_due_date(self, task_id: str) -> None:
+        self._live(task_id)
         self.update_task(task_id, due_datetime=None, due_date=None)
 
     def close_task(self, task_id: str) -> Task:
+        self._live(task_id)
         return self.complete_task(task_id)
+
+    def _live(self, task_id: str) -> Task:
+        """The task a write goes to; like the real API, a write to a deleted
+        task is rejected."""
+        task = self._tasks.get(task_id)
+        if task is None or task.is_deleted:
+            raise TaskNotFound(task_id)
+        return task
 
     def _read(self, task: Task) -> Task:
         """The task as Todoist reports it: a floating time in the account's zone."""
