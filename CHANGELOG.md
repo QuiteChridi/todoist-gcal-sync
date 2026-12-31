@@ -4,6 +4,14 @@ All notable changes are listed here, newest first. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.1.1]
+
+### Fixed
+
+- The sync no longer stops for good with `item_update was rejected: ... ITEM_NOT_FOUND` after you delete the event of a task that is already gone from Todoist. Updating unblocks a sync that is stuck on this, with nothing to do on your side.
+- Deleting a task in Todoist now also deletes its event when the deletion falls right before a full read (the first cycle, or after changing the rules or the account's time zone). Before, the event stayed in the calendar.
+- Deleting a Todoist project now deletes the events of its synced tasks. Archiving a project keeps them.
+
 ## [0.1.0]
 
 The first public version.
@@ -20,5 +28,6 @@ The first public version.
 - Recovery from an expired sync token (410) and from lost state, without duplicating events.
 - The service logs its version at startup (`starting v0.1.0: every …`), and a one-shot dry run logs it once before planning.
 
-[Unreleased]: https://github.com/QuiteChridi/todoist-gcal-sync/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/QuiteChridi/todoist-gcal-sync/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/QuiteChridi/todoist-gcal-sync/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/QuiteChridi/todoist-gcal-sync/releases/tag/v0.1.0
